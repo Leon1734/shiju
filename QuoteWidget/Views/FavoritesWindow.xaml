@@ -8,6 +8,12 @@
     <Window.Resources>
         <DataTemplate x:Key="FavoriteItemTemplate">
             <Border x:Name="Bd" Padding="12,10" CornerRadius="8" Background="Transparent">
+                <!-- 列表项右键菜单：编辑…（删除仍走悬停按钮，行为保持不变） -->
+                <Border.ContextMenu>
+                    <ContextMenu>
+                        <MenuItem Header="编辑…" Click="OnContextMenuEdit"/>
+                    </ContextMenu>
+                </Border.ContextMenu>
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
@@ -16,6 +22,19 @@
                     <StackPanel>
                         <TextBlock Text="{Binding Text}" TextWrapping="Wrap"
                                    FontSize="14" Foreground="#2D2D3A"/>
+                        <!-- 备注行：有备注才显示（无备注 NoteDisplay 为空 → 隐藏），字号比正文小一号、颜色淡 -->
+                        <TextBlock FontSize="12.5" Foreground="#9A9AA3" TextWrapping="Wrap"
+                                   Margin="0,3,0,0" Text="{Binding NoteDisplay}">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding NoteDisplay}" Value="">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
                         <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
                             <TextBlock FontSize="11" Foreground="#8A8A93" Text="{Binding CategoryName}"/>
                             <TextBlock FontSize="11" Foreground="#8A8A93" Text=" · "/>
@@ -26,14 +45,20 @@
                         <TextBlock FontSize="11" Foreground="#5B7DB1" Margin="0,3,0,0"
                                    Text="{Binding TagsDisplay}"/>
                     </StackPanel>
-                    <Button x:Name="DeleteBtn" Grid.Column="1" Content="删除"
-                            VerticalAlignment="Top" Visibility="Hidden"
-                            Cursor="Hand" Click="OnDeleteClick"/>
+                    <!-- 悬停显示的操作按钮：编辑 + 删除 -->
+                    <StackPanel x:Name="ActionBtns" Grid.Column="1" Orientation="Horizontal"
+                                VerticalAlignment="Top" Visibility="Hidden">
+                        <Button x:Name="EditBtn" Content="编辑" Margin="0,0,4,0"
+                                ToolTip="编辑正文、出处、标签与备注"
+                                Cursor="Hand" Click="OnEditClick"/>
+                        <Button x:Name="DeleteBtn" Content="删除"
+                                Cursor="Hand" Click="OnDeleteClick"/>
+                    </StackPanel>
                 </Grid>
             </Border>
             <DataTemplate.Triggers>
                 <Trigger SourceName="Bd" Property="IsMouseOver" Value="True">
-                    <Setter TargetName="DeleteBtn" Property="Visibility" Value="Visible"/>
+                    <Setter TargetName="ActionBtns" Property="Visibility" Value="Visible"/>
                 </Trigger>
             </DataTemplate.Triggers>
         </DataTemplate>

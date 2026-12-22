@@ -6,7 +6,7 @@ using QuoteWidget.Models;
 
 namespace QuoteWidget.Services;
 
-/// <summary>收藏夹：内存列表 + %APPDATA% 持久化，任何增删自动落盘。</summary>
+/// <summary>收藏夹：内存列表 + JSON 文件持久化（默认 %APPDATA%，可注入路径），任何增删改自动落盘。</summary>
 public class FavoritesStore
 {
     private static readonly JsonSerializerOptions Options = new()
@@ -14,7 +14,13 @@ public class FavoritesStore
         WriteIndented = true,
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
-    private readonly string _filePath = Path.Combine(SettingsStore.DataDir, "favorites.json");
+    private readonly string _filePath;
+
+    /// <summary>默认构造：文件 = SettingsStore.DataDir\favorites.json。</summary>
+    public FavoritesStore() : this(Path.Combine(SettingsStore.DataDir, "favorites.json")) { }
+
+    /// <summary>注入文件路径的构造（单元测试用临时目录，避免读写真实用户收藏）。</summary>
+    public FavoritesStore(string filePath) => _filePath = filePath;
 
     public ObservableCollection<FavoriteItem> Items { get; } = new();
 
@@ -67,6 +73,24 @@ public class FavoritesStore
         Changed?.Invoke();
     }
 
+    /// <summary>更新一条收藏的正文/出处/标签/备注。正文改成与其它收藏重复 → 返回 false 且不做任何修改；正文空白 → false。成功后落盘并触发 Changed。</summary>
+    public bool Update(FavoriteItem item, string text, string source, IEnumerable<string> tags, string note)
+    {
+        text = text?.Trim() ?? "";
+        if (text.Length == 0) return false; // 正文空白：拒绝
+
+        // 正文与其它收藏重复（不含自身）→ 拒绝，保持原值
+        if (Items.Any(i => !ReferenceEquals(i, item) && i.Text == text)) return false;
+
+        item.Text = text;
+        item.Source = source ?? "";
+        item.Tags = TagList.Parse(string.Join(" ", tags)); // 规范化：拆分、去空白、去重保序
+        item.Note = note ?? "";
+        Save();
+        Changed?.Invoke();
+        return true;
+    }
+
     public int Export(string path, bool markdown)
     {
         var dir = Path.GetDirectoryName(path);
@@ -78,7 +102,8 @@ public class FavoritesStore
                 $"- 「{i.Text}」"
                 + (string.IsNullOrEmpty(i.Source) ? "" : $" —— {i.Source}")
                 + $"（{i.CategoryName} · 收藏于 {i.SavedAtText}）"
-                + (i.Tags.Count == 0 ? "" : $" 标签：{i.TagsText}")));
+                + (i.Tags.Count == 0 ? "" : $" 标签：{i.TagsText}")
+                + (string.IsNullOrWhiteSpace(i.Note) ? "" : $" 备注：{i.Note.Trim()}"))); // 有备注才追加
         }
         else
         {
@@ -86,7 +111,8 @@ public class FavoritesStore
                 i.Text
                 + (string.IsNullOrEmpty(i.Source) ? "" : $"\n—— {i.Source}")
                 + $"\n（{i.CategoryName} · 收藏于 {i.SavedAtText}）"
-                + (i.Tags.Count == 0 ? "" : $"\n标签：{i.TagsText}") + "\n"));
+                + (i.Tags.Count == 0 ? "" : $"\n标签：{i.TagsText}")
+                + (string.IsNullOrWhiteSpace(i.Note) ? "" : $"\n备注：{i.Note.Trim()}") + "\n")); // 备注另起一行
         }
         return Items.Count;
     }
@@ -95,7 +121,8 @@ public class FavoritesStore
     {
         try
         {
-            Directory.CreateDirectory(SettingsStore.DataDir);
+            var dir = Path.GetDirectoryName(_filePath);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
             File.WriteAllText(_filePath, JsonSerializer.Serialize(Items.ToList(), Options));
         }
         catch { }

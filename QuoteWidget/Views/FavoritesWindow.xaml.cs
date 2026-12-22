@@ -76,11 +76,38 @@ public partial class FavoritesWindow : Window
             MessageBox.Show("请先选中一条收藏。", "拾句", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
-        item.Tags = TagEditBox.Text
-            .Split(new[] { ',', '，', ' ' }, StringSplitOptions.RemoveEmptyEntries)
-            .Select(t => t.Trim()).Where(t => t.Length > 0).Distinct().ToList();
+        // 解析改用共享工具 TagList：分隔符更宽容（中英文逗号/分号、斜杠），去重忽略大小写、保序
+        item.Tags = TagList.Parse(TagEditBox.Text);
         AppServices.Favorites.SaveNow();
         RefreshList();
+        List.SelectedItem = item;
+    }
+
+    private void OnEditClick(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is FavoriteItem item) EditItem(item);
+    }
+
+    private void OnContextMenuEdit(object sender, RoutedEventArgs e)
+    {
+        // 右键菜单项继承列表项的 DataContext
+        if ((sender as FrameworkElement)?.DataContext is FavoriteItem item) EditItem(item);
+    }
+
+    /// <summary>打开编辑对话框；确认后调用 FavoritesStore.Update（内部落盘并触发 Changed → RefreshList）。</summary>
+    private void EditItem(FavoriteItem item)
+    {
+        var dialog = new FavoriteEditDialog(item) { Owner = this };
+        if (dialog.ShowDialog() != true) return;
+
+        if (!AppServices.Favorites.Update(item, dialog.ResultText, dialog.ResultSource,
+                                          dialog.ResultTags, dialog.ResultNote))
+        {
+            MessageBox.Show("已有相同的句子", "拾句", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        // RefreshList 重建了 ItemsSource，这里恢复选中项，便于连续操作
         List.SelectedItem = item;
     }
 
