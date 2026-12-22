@@ -1,0 +1,86 @@
+<Window x:Class="QuoteWidget.Views.MyQuotesWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="我的拾句 - 拾句" Width="680" Height="500"
+        MinWidth="520" MinHeight="360"
+        WindowStartupLocation="CenterScreen"
+        Background="#FAFAFC">
+    <Window.Resources>
+        <!-- 句子列：可换行显示多行句 -->
+        <DataTemplate x:Key="QuoteTextCell">
+            <TextBlock Text="{Binding Text}" TextWrapping="Wrap"
+                       FontSize="13" Foreground="#2D2D3A"
+                       ToolTip="{Binding Text}"/>
+        </DataTemplate>
+    </Window.Resources>
+
+    <DockPanel Margin="12">
+        <!-- 状态栏（最底部，显示操作结果） -->
+        <Border DockPanel.Dock="Bottom" Padding="0,8,0,0">
+            <TextBlock x:Name="StatusText" FontSize="12" Foreground="#666" TextWrapping="Wrap"/>
+        </Border>
+
+        <!-- 底部按钮行 -->
+        <Border DockPanel.Dock="Bottom" Padding="0,10,0,0">
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button Content="新增" Style="{StaticResource DialogButton}" Click="OnAddClick"/>
+                <Button Content="编辑" Style="{StaticResource DialogButton}" Click="OnEditClick"/>
+                <Button Content="删除" Style="{StaticResource DialogButton}" Click="OnDeleteClick"/>
+                <Button Content="显示到挂件" Style="{StaticResource DialogButton}" Click="OnShowClick"/>
+                <Button Content="收藏" Style="{StaticResource DialogButton}" Click="OnFavoriteClick"/>
+                <Button Content="打开文件位置" Style="{StaticResource DialogButton}" Click="OnOpenFileLocationClick"/>
+            </StackPanel>
+        </Border>
+
+        <!-- 编辑面板（列表下方，默认收起） -->
+        <Border x:Name="EditPanel" DockPanel.Dock="Bottom" Padding="0,10,0,0" Visibility="Collapsed">
+            <Border Background="#FFFFFF" BorderBrush="#D8D8E0" BorderThickness="1"
+                    CornerRadius="8" Padding="12">
+                <StackPanel>
+                    <TextBox x:Name="EditTextBox" AcceptsReturn="True" Height="80"
+                             TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"
+                             FontSize="13" ToolTip="句子内容（可多行，缩进即续行）"/>
+                    <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                        <TextBlock Text="出处" VerticalAlignment="Center" FontSize="12" Foreground="#666"/>
+                        <TextBox x:Name="EditSourceBox" Width="320" Margin="6,0,0,0" FontSize="13"
+                                 ToolTip="留空则不显示出处"/>
+                        <Button Content="保存" Style="{StaticResource DialogButton}" Click="OnSaveClick"/>
+                        <Button Content="取消" Style="{StaticResource DialogButton}" Click="OnCancelClick"/>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Border>
+
+        <!-- 顶部提示 -->
+        <TextBlock DockPanel.Dock="Top" Margin="0,0,0,8" TextWrapping="Wrap"
+                   FontSize="12" Foreground="#666"
+                   Text="在任意应用里复制一句话，按拾取快捷键即可收进这里；也可以把文字直接拖到挂件上。"/>
+
+        <!-- 搜索与计数 -->
+        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+            <TextBlock Text="搜索" VerticalAlignment="Center" FontSize="12" Foreground="#666"/>
+            <TextBlock x:Name="CountText" DockPanel.Dock="Right" VerticalAlignment="Center"
+                       Margin="10,0,0,0" FontSize="12" Foreground="#666"/>
+            <TextBox x:Name="SearchBox" Margin="6,0,0,0" FontSize="12"
+                     TextChanged="OnSearchTextChanged"
+                     ToolTip="按句子内容或出处即时过滤"/>
+        </DockPanel>
+
+        <!-- 空态提示 -->
+        <TextBlock x:Name="EmptyText" TextWrapping="Wrap" Foreground="#999" FontSize="13"
+                   HorizontalAlignment="Center" VerticalAlignment="Center" Margin="24"
+                   Text="还没有拾句。在任意应用里复制一句话，按拾取快捷键，第一句就会出现在这里。"/>
+
+        <!-- 列表 -->
+        <ListView x:Name="List" BorderThickness="0" Background="Transparent"
+                  HorizontalContentAlignment="Stretch"
+                  MouseDoubleClick="OnListDoubleClick" SizeChanged="OnListSizeChanged">
+            <ListView.View>
+                <GridView AllowsColumnReorder="False">
+                    <GridViewColumn Header="句子" Width="420" CellTemplate="{StaticResource QuoteTextCell}"/>
+                    <GridViewColumn Header="出处" Width="200" DisplayMemberBinding="{Binding Source}"/>
+                </GridView>
+            </ListView.View>
+        </ListView>
+    </DockPanel>
+</Window>
