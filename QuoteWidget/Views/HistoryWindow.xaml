@@ -1,0 +1,119 @@
+<Window x:Class="QuoteWidget.Views.HistoryWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="最近遇见 - 拾句" Width="760" Height="540"
+        MinWidth="560" MinHeight="380"
+        WindowStartupLocation="CenterScreen"
+        Background="#FAFAFC">
+    <!-- 外层两行：0=标签页，1=状态栏。新增控件必须同步加 RowDefinition（踩坑 4） -->
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <TabControl Grid.Row="0" Margin="12,12,12,4" BorderThickness="0" Background="Transparent">
+
+            <!-- ———— 标签页 1：最近遇见 ———— -->
+            <TabItem Header="最近遇见">
+                <DockPanel Margin="4,8,4,4">
+                    <!-- 底部按钮区 -->
+                    <Border DockPanel.Dock="Bottom" Padding="0,8,0,0">
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                            <Button Content="显示到挂件" Style="{StaticResource DialogButton}" Click="OnShowToWidget"/>
+                            <Button Content="收藏" Style="{StaticResource DialogButton}" Click="OnFavoriteClick"/>
+                            <Button Content="复制" Style="{StaticResource DialogButton}" Click="OnCopyClick"/>
+                            <Button Content="删除" Style="{StaticResource DialogButton}" Click="OnDeleteClick"/>
+                            <Button Content="清空" Style="{StaticResource DialogButton}" Click="OnClearClick"/>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- 功能关闭提示（列表上方） -->
+                    <TextBlock x:Name="DisabledHint" DockPanel.Dock="Top" Margin="0,0,0,6"
+                               Text="遇见历史已在设置中关闭，新遇到的句子不会被记录。"
+                               FontSize="12" Foreground="#B06525" TextWrapping="Wrap"
+                               Visibility="Collapsed"/>
+
+                    <!-- 顶部工具栏：搜索 + 时间范围 + 计数 -->
+                    <DockPanel DockPanel.Dock="Top" LastChildFill="False" Margin="0,0,0,8">
+                        <TextBlock Text="搜索" VerticalAlignment="Center" FontSize="12" Foreground="#666"/>
+                        <TextBox x:Name="SearchBox" Width="260" MinWidth="240" Margin="6,0,12,0"
+                                 FontSize="12" VerticalAlignment="Center"
+                                 TextChanged="OnSearchTextChanged"
+                                 ToolTip="按句子或出处即时过滤"/>
+                        <TextBlock Text="时间" VerticalAlignment="Center" FontSize="12" Foreground="#666"/>
+                        <ComboBox x:Name="RangeCombo" Width="110" Margin="6,0,0,0" FontSize="12"
+                                  VerticalAlignment="Center" SelectionChanged="OnRangeChanged"/>
+                        <TextBlock x:Name="CountText" DockPanel.Dock="Right" Margin="12,0,0,0"
+                                   VerticalAlignment="Center" FontSize="12" Foreground="#666"/>
+                    </DockPanel>
+
+                    <!-- 列表 + 空提示（叠加在同一格） -->
+                    <Grid>
+                        <ListView x:Name="List" SelectionMode="Single"
+                                  BorderThickness="0" Background="Transparent"
+                                  HorizontalContentAlignment="Stretch"
+                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                  MouseDoubleClick="OnListDoubleClick">
+                            <ListView.View>
+                                <GridView>
+                                    <GridViewColumn Header="时间" Width="110" DisplayMemberBinding="{Binding Time}"/>
+                                    <!-- GridViewColumn 不支持 * 号：句子列宽度在代码里撑满剩余空间 -->
+                                    <GridViewColumn x:Name="TextColumn" Header="句子" Width="400"
+                                                    DisplayMemberBinding="{Binding Text}"/>
+                                    <GridViewColumn Header="出处" Width="180" DisplayMemberBinding="{Binding Source}"/>
+                                </GridView>
+                            </ListView.View>
+                        </ListView>
+                        <TextBlock x:Name="EmptyText" Text="还没有记录"
+                                   Foreground="#999" FontSize="13"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"
+                                   Visibility="Collapsed"/>
+                    </Grid>
+                </DockPanel>
+            </TabItem>
+
+            <!-- ———— 标签页 2：找一句 ———— -->
+            <TabItem Header="找一句">
+                <DockPanel Margin="4,8,4,4">
+                    <!-- 底部按钮区 -->
+                    <Border DockPanel.Dock="Bottom" Padding="0,8,0,0">
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                            <Button Content="显示到挂件" Style="{StaticResource DialogButton}" Click="OnFindShowToWidget"/>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- 顶部：搜索框 + 搜索按钮 + 提示 -->
+                    <DockPanel DockPanel.Dock="Top" LastChildFill="False" Margin="0,0,0,8">
+                        <TextBox x:Name="FindBox" Width="280" FontSize="12" VerticalAlignment="Center"
+                                 ToolTip="在全部词库中按句子或出处搜索"/>
+                        <Button Content="搜索" Style="{StaticResource DialogButton}" IsDefault="True"
+                                Margin="8,0,0,0" VerticalAlignment="Center" Click="OnFindClick"/>
+                        <TextBlock x:Name="FindHint" Text="输入关键词后回车搜索整个词库"
+                                   Margin="12,0,0,0" VerticalAlignment="Center"
+                                   FontSize="12" Foreground="#888" TextTrimming="CharacterEllipsis"/>
+                    </DockPanel>
+
+                    <!-- 结果列表 -->
+                    <ListView x:Name="FindList" SelectionMode="Single"
+                              BorderThickness="0" Background="Transparent"
+                              HorizontalContentAlignment="Stretch"
+                              ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                        <ListView.View>
+                            <GridView>
+                                <GridViewColumn x:Name="FindTextColumn" Header="句子" Width="380"
+                                                DisplayMemberBinding="{Binding Text}"/>
+                                <GridViewColumn Header="出处" Width="150" DisplayMemberBinding="{Binding Source}"/>
+                                <GridViewColumn Header="分类" Width="90" DisplayMemberBinding="{Binding CategoryName}"/>
+                            </GridView>
+                        </ListView.View>
+                    </ListView>
+                </DockPanel>
+            </TabItem>
+        </TabControl>
+
+        <!-- 状态栏 -->
+        <TextBlock x:Name="StatusText" Grid.Row="1" Margin="14,2,14,8"
+                   FontSize="12" Foreground="#888" Text=""/>
+    </Grid>
+</Window>
