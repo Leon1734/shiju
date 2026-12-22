@@ -7,7 +7,7 @@ namespace QuoteWidget.Services;
 
 /// <summary>
 /// 全局快捷键：RegisterHotKey + 挂件窗口消息钩子。
-/// 动作编号：1=换句 2=收藏当前句 3=显示/隐藏挂件。
+/// 动作编号：1=换句 2=收藏当前句 3=显示/隐藏挂件 4=暂停/继续 5=朗读/停止 6=拾取剪贴板。
 /// </summary>
 public class HotkeyService : IDisposable
 {
@@ -20,7 +20,7 @@ public class HotkeyService : IDisposable
     public const uint ModAlt = 0x1, ModControl = 0x2, ModShift = 0x4, ModWin = 0x8;
     private const int WmHotkey = 0x0312;
 
-    public enum Action { Switch = 1, Favorite = 2, Toggle = 3, Pause = 4 }
+    public enum Action { Switch = 1, Favorite = 2, Toggle = 3, Pause = 4, Speak = 5, Pick = 6 }
 
     private IntPtr _hwnd;
     private HwndSource? _source;
@@ -55,6 +55,8 @@ public class HotkeyService : IDisposable
         [Action.Favorite] = new[] { "Ctrl+Alt+F", "Ctrl+Alt+2" },
         [Action.Toggle] = new[] { "Ctrl+Alt+H", "Ctrl+Alt+3" },
         [Action.Pause] = new[] { "Ctrl+Alt+P", "Ctrl+Alt+Space", "Ctrl+Alt+M", "Ctrl+Alt+9" },
+        [Action.Speak] = new[] { "Ctrl+Alt+S", "Ctrl+Alt+0" },
+        [Action.Pick] = new[] { "Ctrl+Alt+J", "Ctrl+Alt+L" },
     };
 
     /// <summary>按设置重注册全部快捷键；返回被自动改用的组合（动作 -> 实际生效组合）。
@@ -67,6 +69,8 @@ public class HotkeyService : IDisposable
         ApplyOne(Action.Favorite, settings.HotkeyFavorite, changed);
         ApplyOne(Action.Toggle, settings.HotkeyToggle, changed);
         ApplyOne(Action.Pause, settings.HotkeyPause, changed);
+        ApplyOne(Action.Speak, settings.HotkeySpeech, changed);
+        ApplyOne(Action.Pick, settings.HotkeyPick, changed);
         return changed;
     }
 

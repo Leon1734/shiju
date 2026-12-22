@@ -1,6 +1,7 @@
 # 构建产物
 [bB]in/
 [Oo]bj/
+
 # 发布成品（含预置 Key 的 zip，绝不入库）
 /release/
 QuoteWidget/release/
@@ -18,28 +19,20 @@ user_check.json
 *.log
 
 # 临时调试工程
-tools/Dbg/
-tools/TestLogic/[bB]in/
-tools/TestLogic/[Oo]bj/
-tools/Tests/[bB]in/
-tools/Tests/[Oo]bj/
-
-# ZCode 会话内部文件
-.zcode/
-
-# 本地密钥（不提交）
-tools# 发布成品（含预置 Key 的 zip，绝不入库）
-/release/
-QuoteWidget/release/
-*.zip
-*.key
-QuoteWidget/tools/release/zhipu.key
-user_check.jsonzhipu.key
+QuoteWidget/tools/Dbg/
+QuoteWidget/tools/TestLogic/[bB]in/
+QuoteWidget/tools/TestLogic/[Oo]bj/
+QuoteWidget/tools/Tests/[bB]in/
+QuoteWidget/tools/Tests/[Oo]bj/
 
 # 升级测试临时产物（保留脚本，忽略构建与包）
 QuoteWidget/tools/updatetest/app2*/
 QuoteWidget/tools/updatetest/app/
 QuoteWidget/tools/updatetest/serve/
+
+# ZCode 会话内部文件与多 agent 并行开发的 worktree
+.zcode/
+.agents-work/
 
 # Python 缓存
 __pycache__/

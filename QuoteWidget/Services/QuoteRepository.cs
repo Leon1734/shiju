@@ -115,19 +115,31 @@ public class QuoteRepository
         _seqIndex = -1;
     }
 
+    /// <summary>词库文件夹里的全部词库文件（.md/.txt，忽略 readme），按文件名排序。</summary>
+    private static IEnumerable<string> EnumerateBankFiles()
+    {
+        if (!Directory.Exists(BankDir)) return Array.Empty<string>();
+        return Directory.EnumerateFiles(BankDir)
+            .Where(f => (f.EndsWith(".md", StringComparison.OrdinalIgnoreCase)
+                      || f.EndsWith(".txt", StringComparison.OrdinalIgnoreCase))
+                     && !Path.GetFileName(f).StartsWith("readme", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(f => f, StringComparer.CurrentCulture);
+    }
+
+    /// <summary>文件对应的分类：内置四类用固定分类，其余各成"custom:文件名"。</summary>
+    private static string CategoryOf(string path)
+    {
+        var builtIn = BuiltInBanks.FirstOrDefault(b => b.File.Equals(Path.GetFileName(path), StringComparison.OrdinalIgnoreCase));
+        return builtIn.Category ?? "custom:" + Path.GetFileNameWithoutExtension(path);
+    }
+
     /// <summary>扫描词库文件夹：四个内置文件映射到固定分类，其余文件各成一个自定义分类。</summary>
     private List<Quote> LoadCustomQuotes(AppSettings settings)
     {
         var result = new List<Quote>();
         if (!Directory.Exists(BankDir)) return result;
 
-        var files = Directory.EnumerateFiles(BankDir)
-            .Where(f => (f.EndsWith(".md", StringComparison.OrdinalIgnoreCase)
-                      || f.EndsWith(".txt", StringComparison.OrdinalIgnoreCase))
-                     && !Path.GetFileName(f).StartsWith("readme", StringComparison.OrdinalIgnoreCase))
-            .OrderBy(f => f, StringComparer.CurrentCulture);
-
-        foreach (var file in files)
+        foreach (var file in EnumerateBankFiles())
         {
             var name = Path.GetFileNameWithoutExtension(file);
             var builtIn = BuiltInBanks.FirstOrDefault(b => b.File.Equals(Path.GetFileName(file), StringComparison.OrdinalIgnoreCase));
@@ -155,6 +167,30 @@ public class QuoteRepository
             }
         }
         return result;
+    }
+
+    /// <summary>
+    /// 全库搜索（"找一句"）：不区分分类是否启用，关键词出现在句子或出处里即命中，
+    /// 内嵌兜底词库与词库文件夹全覆盖；最多返回 limit 条，结果不缓存（每次调用重新读盘）。
+    /// </summary>
+    public List<Quote> SearchAll(string keyword, int limit = 200)
+    {
+        var result = new List<Quote>();
+        if (string.IsNullOrWhiteSpace(keyword)) return result;
+        var key = keyword.Trim();
+
+        bool Hit(Quote q) => q.Text.Contains(key, StringComparison.OrdinalIgnoreCase)
+                          || q.Source.Contains(key, StringComparison.OrdinalIgnoreCase);
+
+        foreach (var q in _all)
+            if (Hit(q)) result.Add(q);
+        foreach (var file in EnumerateBankFiles())
+        {
+            string category = CategoryOf(file);
+            foreach (var q in ParseBankFile(file, category))
+                if (Hit(q)) result.Add(q);
+        }
+        return result.Count > limit ? result.GetRange(0, limit) : result;
     }
 
     /// <summary>查询词库时段设置并判断当前小时是否生效。</summary>
@@ -356,14 +392,8 @@ public class QuoteRepository
         return issues;
     }
 
-    private int DiskQuoteCount()
-    {
-        if (!Directory.Exists(BankDir)) return 0;
-        return Directory.EnumerateFiles(BankDir)
-            .Where(f => f.EndsWith(".md", StringComparison.OrdinalIgnoreCase)
-                     || f.EndsWith(".txt", StringComparison.OrdinalIgnoreCase))
-            .Sum(f => ParseBankFile(f, "count").Count);
-    }
+    private int DiskQuoteCount() =>
+        EnumerateBankFiles().Sum(f => ParseBankFile(f, "count").Count);
 
     /// <summary>
     /// 每日一句：按日期做种子从当前词库池确定性地取一句——

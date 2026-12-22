@@ -108,6 +108,18 @@ public class AppSettings : INotifyPropertyChanged
     private double? _windowTop;
     private string _lastQuoteText = "";
 
+    // —— v3.0 朗读 / 遇见历史 / 拾取 ——
+    private bool _speechEnabled = true;
+    private string _speechVoice = "";
+    private int _speechRate;
+    private int _speechVolume = 100;
+    private bool _speechAutoRead;
+    private string _hotkeySpeech = "Ctrl+Alt+S";
+    private bool _encounterLogEnabled = true;
+    private int _encounterLogMax = 1000;
+    private string _hotkeyPick = "Ctrl+Alt+J";
+    private bool _pickShowImmediately = true;
+
     public event PropertyChangedEventHandler? PropertyChanged;
 
     private void Raise([CallerMemberName] string? name = null)
@@ -278,6 +290,42 @@ public class AppSettings : INotifyPropertyChanged
     /// <summary>按显示器记忆的窗口位置（显示器设备名 -> [Left, Top]，DIP）。</summary>
     public Dictionary<string, double[]> WindowPositions { get => _windowPositions; set => Set(ref _windowPositions, value); }
 
+    // —— v3.0 朗读（Windows 内置语音 SAPI，零依赖） ——
+
+    /// <summary>朗读总开关（关闭后挂件按钮/右键/托盘/快捷键都不朗读）。</summary>
+    public bool SpeechEnabled { get => _speechEnabled; set => Set(ref _speechEnabled, value); }
+
+    /// <summary>语音令牌 Id；空 = 自动（中文句优先中文语音，其余用系统默认语音）。</summary>
+    public string SpeechVoice { get => _speechVoice; set => Set(ref _speechVoice, value); }
+
+    /// <summary>语速 -10（最慢）~ 10（最快），0 为正常。</summary>
+    public int SpeechRate { get => _speechRate; set => Set(ref _speechRate, Math.Clamp(value, -10, 10)); }
+
+    /// <summary>音量 0~100。</summary>
+    public int SpeechVolume { get => _speechVolume; set => Set(ref _speechVolume, Math.Clamp(value, 0, 100)); }
+
+    /// <summary>换句后自动朗读当前句（配合"每日一句"做听书用法）。</summary>
+    public bool SpeechAutoRead { get => _speechAutoRead; set => Set(ref _speechAutoRead, value); }
+
+    /// <summary>朗读/停止朗读当前句的快捷键。</summary>
+    public string HotkeySpeech { get => _hotkeySpeech; set => Set(ref _hotkeySpeech, value); }
+
+    // —— v3.0 遇见历史 ——
+
+    /// <summary>记录每一句展示过的句子（含一言在线句），可在"最近遇见"里按关键词找回。</summary>
+    public bool EncounterLogEnabled { get => _encounterLogEnabled; set => Set(ref _encounterLogEnabled, value); }
+
+    /// <summary>遇见历史最多保留条数（环形覆盖最旧的）。</summary>
+    public int EncounterLogMax { get => _encounterLogMax; set => Set(ref _encounterLogMax, Math.Clamp(value, 100, 5000)); }
+
+    // —— v3.0 拾取（把剪贴板/拖入的文字收进"我的拾句"词库） ——
+
+    /// <summary>拾取剪贴板文字的快捷键。</summary>
+    public string HotkeyPick { get => _hotkeyPick; set => Set(ref _hotkeyPick, value); }
+
+    /// <summary>拾取成功后立即在挂件上显示这句话。</summary>
+    public bool PickShowImmediately { get => _pickShowImmediately; set => Set(ref _pickShowImmediately, value); }
+
     /// <summary>恢复默认外观与行为，保留窗口位置。</summary>
     public void ResetToDefaults()
     {
@@ -334,5 +382,16 @@ public class AppSettings : INotifyPropertyChanged
         DesktopOnlyWidget = false;
         GitHubUpdateCheck = true;
         AcrylicBackdrop = false;
+
+        SpeechEnabled = true;
+        SpeechVoice = "";
+        SpeechRate = 0;
+        SpeechVolume = 100;
+        SpeechAutoRead = false;
+        HotkeySpeech = "Ctrl+Alt+S";
+        EncounterLogEnabled = true;
+        EncounterLogMax = 1000;
+        HotkeyPick = "Ctrl+Alt+J";
+        PickShowImmediately = true;
     }
 }
