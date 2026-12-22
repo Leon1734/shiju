@@ -8,8 +8,34 @@ namespace QuoteWidget.Services;
 
 public static class SettingsStore
 {
-    public static readonly string DataDir =
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "QuoteWidget");
+    /// <summary>
+    /// 数据目录：默认 %APPDATA%\QuoteWidget。可用启动参数 --data-dir=路径 或环境变量 SHIJU_DATA_DIR
+    /// 重定向（便携多配置 / 自动化测量用）；路径不可用时回退默认目录。
+    /// </summary>
+    public static readonly string DataDir = ResolveDataDir();
+
+    private static string ResolveDataDir()
+    {
+        const string prefix = "--data-dir=";
+        try
+        {
+            string? custom = null;
+            foreach (var arg in Environment.GetCommandLineArgs())
+            {
+                if (arg.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                    custom = arg[prefix.Length..].Trim().Trim('"');
+            }
+            custom ??= Environment.GetEnvironmentVariable("SHIJU_DATA_DIR");
+            if (!string.IsNullOrWhiteSpace(custom))
+            {
+                custom = Path.GetFullPath(custom);
+                Directory.CreateDirectory(custom);
+                return custom;
+            }
+        }
+        catch { }
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "QuoteWidget");
+    }
 
     private static readonly string FilePath = Path.Combine(DataDir, "settings.json");
 

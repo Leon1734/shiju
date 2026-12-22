@@ -37,6 +37,7 @@ public partial class WidgetWindow : Window
     private bool _dragging;
     private bool _userForcedVisible;
     private bool _autoPaused;
+    private bool _firstQuoteShown;
     private Point _mouseDownPoint;
 
     /// <summary>当前窗口是否运行在亚克力背景模式（由 App 在重建时决定）。</summary>
@@ -421,6 +422,11 @@ public partial class WidgetWindow : Window
     /// <summary>设置当前句子内容并按设置决定是否打字机逐字显示。</summary>
     private void PresentQuote(Quote quote)
     {
+        if (!_firstQuoteShown)
+        {
+            _firstQuoteShown = true;
+            StartupTrace.Mark("首句就绪");
+        }
         _vm.SetCurrent(quote);
         _vm.SetTranslation(null); // 换句清空上一句的译文
         StopTypewriter();

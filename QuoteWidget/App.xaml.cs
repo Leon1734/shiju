@@ -60,6 +60,7 @@ public partial class App : Application
         AppServices.Initialize();
         Log.Cleanup();
         Log.Info("拾句启动" + (delaySeconds > 0 ? $"（延迟 {delaySeconds}s）" : ""));
+        StartupTrace.Mark("服务就绪");
         if (AppServices.Settings.AutoStart)
             AutoStartService.Set(true, AppServices.Settings.AutostartDelaySeconds);
 
@@ -88,9 +89,11 @@ public partial class App : Application
         _widget = new WidgetWindow();
         MainWindow = _widget;
         _widget.Show();
+        StartupTrace.Mark("挂件已显示");
 
         InitTray();
         InitHotkeys();
+        StartupTrace.Mark("托盘与快捷键就绪");
         ScheduleUpdateCheck();
         ShutdownService.Initialize();
         ShutdownService.Warning += OnShutdownWarning;
