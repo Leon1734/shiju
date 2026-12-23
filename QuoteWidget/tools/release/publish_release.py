@@ -24,17 +24,14 @@ def doh_resolve(host):
 
 
 def upload_asset(ip, token, release_id, name, data):
+    """上传接口不解析 multipart——请求体会被原样存成附件，所以直接发 zip 的原始字节。
+    （用 multipart 会多存下首尾框架共 194 字节，附件就成了坏包。）"""
     conn = p.IpConn(ip, "uploads.github.com", timeout=300)
-    boundary = "----ShiJuBoundary" + "7" * 16
-    head = (f"--{boundary}\r\n"
-            f'Content-Disposition: form-data; name="file"; filename="{name}"\r\n'
-            f"Content-Type: application/zip\r\n\r\n").encode("ascii")
-    body = head + data + f"\r\n--{boundary}--\r\n".encode("ascii")
-    conn.request("POST", f"/repos/{p.REPO}/releases/{release_id}/assets?name={name}", body=body, headers={
+    conn.request("POST", f"/repos/{p.REPO}/releases/{release_id}/assets?name={name}", body=data, headers={
         "Authorization": f"token {token}",
         "User-Agent": "ShiJu-Release",
-        "Content-Type": f"multipart/form-data; boundary={boundary}",
-        "Content-Length": str(len(body)),
+        "Content-Type": "application/zip",
+        "Content-Length": str(len(data)),
     })
     resp = conn.getresponse()
     text = resp.read().decode("utf-8")
@@ -80,6 +77,8 @@ def main():
     for ip in doh_resolve("uploads.github.com"):
         try:
             asset = upload_asset(ip, token, release["id"], asset_name, data)
+            if asset.get("size") not in (None, len(data)):
+                raise RuntimeError(f"附件大小 {asset.get('size')} ≠ 本地 {len(data)}，上传内容不对")
             print(f"asset uploaded: {asset['name']} ({len(data) // 1024} KB) -> {asset['browser_download_url']}")
             return
         except Exception as ex:  # 换下一个 IP 再试
