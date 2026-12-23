@@ -98,17 +98,16 @@ def push_replay():
         print("远程已是最新，无需推送")
         return
 
-    # 远程 HEAD 对应哪个本地提交：先看映射表，再由待重放的提交集合推断
+    # 远程 HEAD 对应哪个本地提交：映射表（可能存短 SHA，按前缀匹配）；或本地 HEAD 的父提交就是远程 HEAD
     local_to_remote = {local: remote for remote, local in read_map().items()}
-    if remote_head not in local_to_remote and git("rev-parse", f"{local_head}^") == remote_head:
-        local_to_remote[git("rev-parse", f"{local_head}^")] = remote_head
-    # 若仍找不到，退回到 main() 的判定逻辑（远程 == 本地 HEAD 的父提交）
-    if remote_head not in local_to_remote:
-        for key, val in read_map().items():
-            if remote_head.startswith(key):
-                local_to_remote[val] = remote_head
-                break
-    if remote_head not in local_to_remote:
+    for key, val in read_map().items():
+        if remote_head.startswith(key):
+            local_to_remote[val] = remote_head
+    first_parent = git("rev-parse", f"{local_head}^")
+    if first_parent == remote_head:
+        local_to_remote[first_parent] = remote_head
+    base_local = next((local for local, remote in local_to_remote.items() if remote == remote_head), None)
+    if base_local is None:
         print(f"本地 HEAD({local_head[:7]}) 无法对应远程 HEAD({remote_head[:7]})，需人工处理")
         sys.exit(1)
     base_local = local_to_remote[remote_head]
