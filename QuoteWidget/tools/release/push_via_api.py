@@ -26,10 +26,8 @@ class IpConn(http.client.HTTPSConnection):
 
     def connect(self):
         self.sock = socket.create_connection((self._ip, self.port), self.timeout)
-        ctx = ssl.create_default_context()
-        ctx.check_hostname = False
-        ctx.verify_mode = ssl.CERT_NONE
-        self.sock = ctx.wrap_socket(self.sock, server_hostname=self.host)
+        # 证书按真实域名校验（SNI 与 server_hostname 都是 host），不因走固定 IP 而放宽——这条通道要传 token 和发布包
+        self.sock = ssl.create_default_context().wrap_socket(self.sock, server_hostname=self.host)
 
 
 def api(method, path, token, body=None):
