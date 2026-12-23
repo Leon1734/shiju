@@ -16,15 +16,29 @@ public sealed record SpeechVoice(string Id, string Description, string Language,
 /// COM 走晚期绑定（dynamic），第一次用到才创建；所有 COM 调用都包在 try/catch 里，
 /// 失败只记日志并置为不可用，绝不让异常冒泡到 UI。
 /// 朗读结束用 DispatcherTimer（150ms，须在 UI 线程调用 Speak/Stop）轮询
-/// Status.RunningState 判定，另有 5 分钟安全阀防状态轮询失灵。
+/// Status.RunningState 判定，另有一道按时长自适应的安全阀（音频设备不可用时 SAPI 会一直报"朗读中"）。
 /// </summary>
 public sealed class SpeechService : IDisposable
 {
+    /// <summary>最近一次朗读是怎么结束的（自检与提示用）。</summary>
+    public enum Outcome
+    {
+        /// <summary>还没有朗读过，或正在朗读。</summary>
+        None,
+        /// <summary>自然读完。</summary>
+        Completed,
+        /// <summary>被用户停止，或被下一句打断。</summary>
+        Interrupted,
+        /// <summary>超过安全阀时长仍未结束（音频设备多半被占用或已休眠）。</summary>
+        TimedOut,
+        /// <summary>SAPI 报告音频设备不可用，或查询状态失败。</summary>
+        Failed
+    }
+
     /// <summary>全局共享实例。</summary>
     public static SpeechService Instance { get; } = new();
 
-    private const int MaxSpeakLength = 1500;                                    // 朗读文本最大字数
-    private static readonly TimeSpan MaxSpeakDuration = TimeSpan.FromMinutes(5); // 单次朗读安全阀
+    private const int MaxSpeakLength = 1500; // 朗读文本最大字数
 
     private readonly object _lock = new();
     private dynamic? _voice;        // SAPI.SpVoice COM 对象（按需创建）
@@ -36,6 +50,16 @@ public sealed class SpeechService : IDisposable
     private bool _speaking;
     private bool _paused;      // 我们主动暂停（区别于朗读自然结束）
     private DateTime _speakStart;
+    private TimeSpan _maxDuration = TimeSpan.FromSeconds(15);
+    private Outcome _outcome;
+    private int _lastState = -1;
+
+    /// <summary>按文本长度估算安全阀时长：8 秒起步、每字 0.45 秒，夹在 15 秒到 5 分钟之间（中文约 4 字/秒，留足余量）。</summary>
+    public static TimeSpan MaxDurationFor(string? text)
+    {
+        double seconds = 8 + (text?.Length ?? 0) * 0.45;
+        return TimeSpan.FromSeconds(Math.Clamp(seconds, 15, 300));
+    }
 
     private SpeechService()
     {
@@ -58,6 +82,12 @@ public sealed class SpeechService : IDisposable
 
     /// <summary>朗读开始(true)/结束(false)时触发（UI 线程）。</summary>
     public event Action<bool>? StateChanged;
+
+    /// <summary>最近一次朗读的结束方式；朗读中为 None。</summary>
+    public Outcome LastOutcome => _outcome;
+
+    /// <summary>最近一次轮询读到的 SAPI RunningState（0=完成 1=朗读中 2=已暂停 3=设备不可用），诊断用。</summary>
+    public int LastRunningState => _lastState;
 
     /// <summary>已安装语音列表；SAPI 不可用或出错时返回空列表，绝不抛异常。首次枚举后缓存，不再重复枚举。</summary>
     public List<SpeechVoice> GetVoices()
@@ -135,6 +165,9 @@ public sealed class SpeechService : IDisposable
 
                 _paused = false;
                 _speakStart = DateTime.Now;
+                _maxDuration = MaxDurationFor(norm);
+                _outcome = Outcome.None;
+                _lastState = -1;
                 // 17 = SVSFlagsAsync(1) | SVSFIsNotXML(16)：SAPI 默认把文本当 XML 解析，
                 // 句子里的 <、& 会被吞掉或读错，拾取来的网页文字尤其容易踩到
                 v.Speak(norm, 17);
@@ -225,6 +258,7 @@ public sealed class SpeechService : IDisposable
     private void StopCore()
     {
         bool wasSpeaking = _speaking;
+        if (wasSpeaking && _outcome == Outcome.None) _outcome = Outcome.Interrupted;
         _paused = false;
         _speaking = false;
         _timer?.Stop();
@@ -343,18 +377,27 @@ public sealed class SpeechService : IDisposable
                 return;
             }
 
-            // 安全阀：单次朗读超过 5 分钟强制停止，防状态轮询失灵导致永远"朗读中"
-            if (DateTime.Now - _speakStart > MaxSpeakDuration)
+            // 安全阀：超过按时长估算的上限仍未结束，多半是音频端点被占用/休眠导致 SAPI 永远报"朗读中"
+            if (DateTime.Now - _speakStart > _maxDuration)
             {
-                Log.Warn("speech: 朗读超过 5 分钟，强制停止");
+                Log.Warn($"speech: 朗读超过 {_maxDuration.TotalSeconds:0} 秒仍未结束（音频设备可能不可用），已停止");
+                _outcome = Outcome.TimedOut;
                 StopCore();
                 return;
             }
 
             try
             {
-                // RunningState：0=完成 1=朗读中 2=已暂停
+                // RunningState：0=完成 1=朗读中 2=已暂停 3=设备不可用
                 int state = (int)voice.Status.RunningState;
+                _lastState = state;
+                if (state == 3)
+                {
+                    Log.Warn("speech: SAPI 报告音频设备不可用（RunningState=3），本次朗读作废");
+                    _outcome = Outcome.Failed;
+                    StopCore(); // 清空队列并复位
+                    return;
+                }
                 // 主动暂停期间 RunningState=2；若读到 0 且非暂停 → 朗读结束
                 if (state == 0 && !_paused)
                     FinishSpeaking();
@@ -362,6 +405,7 @@ public sealed class SpeechService : IDisposable
             catch (Exception ex)
             {
                 MarkUnavailable("查询朗读状态失败：" + ex.Message);
+                _outcome = Outcome.Failed;
                 FinishSpeaking(); // 状态查不到时按结束处理，避免 IsSpeaking 卡死
             }
         }
@@ -373,6 +417,7 @@ public sealed class SpeechService : IDisposable
         _timer?.Stop();
         _speaking = false;
         _paused = false;
+        if (_outcome == Outcome.None) _outcome = Outcome.Completed;
         StateChanged?.Invoke(false);
     }
 

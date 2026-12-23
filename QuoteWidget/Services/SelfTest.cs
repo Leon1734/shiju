@@ -91,7 +91,8 @@ public static class SelfTest
             new FavoriteItem { Text = "自检句子", Source = "自检", Note = "这是一条备注" }));
         await CaptureWindowAsync("bankhealth", () => new BankHealthWindow());
 
-        // 3. 朗读（音量 0，不发声）：验证 SAPI 可用、能开始、能正常结束
+        // 3. 朗读（音量 0，不发声）：验证 SAPI 可用、能开始、能在安全阀内"自然读完"
+        //    音频端点被占用/休眠时 SAPI 会一直报"朗读中"，这里会以 outcome=TimedOut 失败——属环境问题，不是程序缺陷
         try
         {
             var speech = SpeechService.Instance;
@@ -104,18 +105,20 @@ public static class SelfTest
             speech.StateChanged += OnStateChanged;
             bool started = false, done = false;
             int voices = speech.GetVoices().Count;
+            SpeechService.Outcome outcome;
             try
             {
                 started = speech.Speak("拾句自检。Self test.", volume: 0);
-                done = started && await Task.WhenAny(finished.Task, Task.Delay(15000)) == finished.Task;
+                done = started && await Task.WhenAny(finished.Task, Task.Delay(20000)) == finished.Task;
+                outcome = speech.LastOutcome;
             }
             finally
             {
                 speech.Stop();
                 speech.StateChanged -= OnStateChanged;
             }
-            Report(available && started && done, "speech",
-                $"available={available} started={started} finished={done} voices={voices}");
+            Report(available && started && done && outcome == SpeechService.Outcome.Completed, "speech",
+                $"available={available} started={started} finished={done} outcome={outcome} lastState={speech.LastRunningState} voices={voices}");
         }
         catch (Exception ex)
         {

@@ -108,9 +108,16 @@ public partial class WidgetWindow
             return;
         }
         if (quote == null || string.IsNullOrWhiteSpace(quote.Text)) return;
-        if (!speech.Speak(quote.Text, s.SpeechRate, s.SpeechVolume, s.SpeechVoice) && !silent)
-            ShowToast("朗读失败");
+        _speechUserInitiated = !silent;
+        if (!speech.Speak(quote.Text, s.SpeechRate, s.SpeechVolume, s.SpeechVoice))
+        {
+            _speechUserInitiated = false;
+            if (!silent) ShowToast("朗读失败");
+        }
     }
+
+    /// <summary>当前这次朗读是不是用户主动点的（是的话，没读完要说明原因）。</summary>
+    private bool _speechUserInitiated;
 
     /// <summary>换句后自动朗读：挂件可见且不在勿扰时段才读（夜间不念书，隐藏时不念）。</summary>
     private void MaybeAutoRead()
@@ -120,7 +127,21 @@ public partial class WidgetWindow
         SpeakCurrent(silent: true);
     }
 
-    private void OnSpeechStateChanged(bool speaking) => ApplySpeechUi();
+    private void OnSpeechStateChanged(bool speaking)
+    {
+        ApplySpeechUi();
+        if (speaking || !_speechUserInitiated) return;
+        _speechUserInitiated = false;
+        switch (SpeechService.Instance.LastOutcome)
+        {
+            case SpeechService.Outcome.Failed:
+                ShowToast("朗读失败：音频设备不可用");
+                break;
+            case SpeechService.Outcome.TimedOut:
+                ShowToast("朗读超时已停止：音频设备可能被占用或已休眠");
+                break;
+        }
+    }
 
     /// <summary>按设置与朗读状态刷新朗读入口（关闭朗读时隐藏入口；朗读中变为"停止"）。</summary>
     private void ApplySpeechUi()
