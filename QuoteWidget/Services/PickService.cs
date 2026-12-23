@@ -151,6 +151,76 @@ public sealed class PickService
         return (line[..sep].Trim(), line[(sep + 2)..].Trim());
     }
 
+    /// <summary>
+    /// Add/Update 入口的文本校验与规整（剪贴板拾取、拖拽拾取、管理窗口手工编辑三条路径共用），
+    /// 保证写入「我的拾句」的每一条都能被 ParseBankFile 原样读回：
+    /// ①每行 Trim、删除空行；②出处为空且最后一行含"——"时拆出出处（与 PickText 一致，幂等）；
+    /// ③正文只剩出处 / 非最后一行含"——" / 第 2 行起以"数字."开头 → 返回 false 且不改文件。
+    /// </summary>
+    private static bool PrepareEntry(string? text, string? source, out string normText, out string normSource, out string error)
+    {
+        error = "";
+        normText = "";
+        normSource = CleanSource(source);
+
+        // ① 每行 Trim、删除空行（空行会破坏"每行一句"的文件格式，直接去掉是安全的）
+        var lines = (text ?? "")
+            .Replace("\r\n", "\n").Replace('\r', '\n')
+            .Split('\n')
+            .Select(l => l.Trim())
+            .Where(l => l.Length > 0)
+            .ToList();
+        if (lines.Count == 0)
+        {
+            error = "句子不能为空";
+            return false;
+        }
+
+        // ② 出处为空且最后一行自带"——出处" → 拆出来（Add 层重做一次是幂等的）
+        if (normSource.Length == 0)
+        {
+            var last = lines[^1];
+            var (lastBody, inlineSource) = SplitSource(last);
+            if (last.StartsWith("——", StringComparison.Ordinal))
+            {
+                // 整行就是"——出处"（SplitSource 对行首"——"按原样返回）：正文为空，解析时整条会消失
+                lastBody = "";
+                inlineSource = last[2..].Trim();
+            }
+            lines[^1] = lastBody;
+            if (inlineSource.Length > 0) normSource = CleanSource(inlineSource);
+            lines = lines.Where(l => l.Length > 0).ToList(); // 末行只有"——出处"时会留下空行
+            if (lines.Count == 0)
+            {
+                error = "内容只有出处，没有句子正文";
+                return false;
+            }
+        }
+
+        // ③a 非最后一行含"——"：写盘后该行会被解析成"正文 + 出处"并提前收尾，句子被截断
+        for (int i = 0; i < lines.Count - 1; i++)
+        {
+            if (lines[i].Contains("——"))
+            {
+                error = "句子中间的“——”会被当作出处分隔符，请删掉它或改用单个“—”";
+                return false;
+            }
+        }
+
+        // ③b 第 2 行起以"数字."开头：写盘后即使缩进也会被当作新句编号行
+        for (int i = 1; i < lines.Count; i++)
+        {
+            if (Regex.IsMatch(lines[i], @"^\d+[\.、．]"))
+            {
+                error = "多行内容的续行不能以“数字.”开头（会被当作新句），请删掉行首编号";
+                return false;
+            }
+        }
+
+        normText = string.Join("\n", lines);
+        return true;
+    }
+
     // ———————— 词库文件读写 ————————
 
     /// <summary>解析「我的拾句」文件（复用 QuoteRepository.ParseBankFile）；文件不存在或读取失败时返回空列表。</summary>
@@ -161,16 +231,10 @@ public sealed class PickService
         !string.IsNullOrEmpty(text) &&
         Load().Any(q => string.Equals(q.Text, text, StringComparison.Ordinal));
 
-    /// <summary>追加一句；文本空白或已存在同文本时失败（原因写入 error）。成功后触发 Changed。</summary>
+    /// <summary>追加一句；文本空白、内容不合法（见 PrepareEntry）或已存在同文本时失败（原因写入 error，不改文件）。成功后触发 Changed。</summary>
     public bool Add(string text, string source, out string error)
     {
-        text = (text ?? "").Trim();
-        source = CleanSource(source);
-        if (text.Length == 0)
-        {
-            error = "句子不能为空";
-            return false;
-        }
+        if (!PrepareEntry(text, source, out text, out source, out error)) return false;
         var quotes = Load();
         if (quotes.Any(q => string.Equals(q.Text, text, StringComparison.Ordinal)))
         {
@@ -181,16 +245,10 @@ public sealed class PickService
         return SaveAndNotify(quotes, out error);
     }
 
-    /// <summary>修改一句；改成与其它句重复或文本空白时失败（文件保持原样）。成功后触发 Changed。</summary>
+    /// <summary>修改一句；文本空白、内容不合法或改成与其它句重复时失败（文件保持原样）。成功后触发 Changed。</summary>
     public bool Update(string oldText, string newText, string newSource, out string error)
     {
-        newText = (newText ?? "").Trim();
-        newSource = CleanSource(newSource);
-        if (newText.Length == 0)
-        {
-            error = "句子不能为空";
-            return false;
-        }
+        if (!PrepareEntry(newText, newSource, out newText, out newSource, out error)) return false;
         var quotes = Load();
         var index = FindIndex(quotes, oldText);
         if (index < 0)
@@ -302,15 +360,27 @@ public sealed class PickService
             Log.Warn("拾取：读取剪贴板失败 :: " + ex.Message);
             return new PickResult(false, "无法读取剪贴板，请稍后再试", null);
         }
+        return PickText(raw, GetForegroundWindowTitle());
+    }
 
+    /// <summary>
+    /// 把一段文字收进「我的拾句」（剪贴板拾取与拖拽拾取共用）：
+    /// NormalizeText → 最后一行自带"——出处"则用它，否则出处 = sourceTitle 经 SourceFromWindowTitle → 去重 → 追加。
+    /// 出处只看最后一行，保证写盘后出处落在条目末行（与 ParseBankFile 兼容）。
+    /// 所有失败都以结果返回（含原因），不抛异常到 UI。
+    /// </summary>
+    public PickResult PickText(string? raw, string? sourceTitle)
+    {
         var text = NormalizeText(raw);
         if (string.IsNullOrEmpty(text))
-            return new PickResult(false, "剪贴板里没有可拾取的文字", null);
+            return new PickResult(false, "没有可拾取的文字", null);
 
-        var (body, inlineSource) = SplitSource(text);
+        var lines = text.Split('\n');
+        var (lastLine, inlineSource) = SplitSource(lines[^1]);
+        var body = lines.Length == 1 ? lastLine : string.Join("\n", lines[..^1].Append(lastLine));
         var source = inlineSource.Length > 0
             ? inlineSource
-            : SourceFromWindowTitle(GetForegroundWindowTitle());
+            : SourceFromWindowTitle(sourceTitle);
 
         if (!Add(body, source, out var error))
             return new PickResult(false, error, null);

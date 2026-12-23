@@ -5,6 +5,7 @@
         WindowStyle="None" AllowsTransparency="True" Background="Transparent"
         Topmost="True" ShowInTaskbar="False" ShowActivated="False" ResizeMode="NoResize"
         Focusable="False" WindowStartupLocation="Manual"
+        AllowDrop="True" DragOver="OnDragOver" Drop="OnDrop"
         MouseDown="OnMouseDown" MouseMove="OnMouseMove"
         MouseEnter="OnMouseEnter" MouseLeave="OnMouseLeave"
         MouseWheel="OnMouseWheel">
@@ -25,8 +26,13 @@
                 <MenuItem Header="复制全文" Click="OnCopyClick"/>
                 <MenuItem Header="翻译当前句" Click="OnTranslateClick"/>
                 <MenuItem Header="翻译小窗（可用大模型引擎）" Click="OnMenuTranslateWindowClick"/>
+                <MenuItem x:Name="MenuSpeechItem" Header="朗读当前句" Click="OnMenuSpeechClick"/>
                 <MenuItem Header="生成分享图" Click="OnShareClick"/>
                 <Separator/>
+                <MenuItem Header="拾取剪贴板到「我的拾句」" Click="OnMenuPickClick"
+                          ToolTip="把刚复制的文字收进自己的词库，出处取自当前窗口标题"/>
+                <MenuItem Header="最近遇见…" Click="OnMenuHistory"/>
+                <MenuItem Header="我的拾句…" Click="OnMenuMyQuotes"/>
                 <MenuItem Header="收藏夹" Click="OnMenuFavorites"/>
                 <MenuItem Header="设置" Click="OnMenuSettings"/>
                 <Separator/>
@@ -98,6 +104,8 @@
                     </Button.Style>
                 </Button>
                 <Button Content="随机" Style="{StaticResource FlatButton}" Click="OnRandomClick"/>
+                <Button x:Name="SpeechButton" Content="朗读" Style="{StaticResource FlatButton}" Click="OnSpeechClick"
+                        ToolTip="朗读当前句（Windows 内置语音，再点停止）"/>
                 <Button Content="翻译" Style="{StaticResource FlatButton}" Click="OnOpenTranslateClick"
                         ToolTip="在翻译小窗中翻译当前句（可用大模型引擎）"/>
                 <Button Content="复制" Style="{StaticResource FlatButton}" Click="OnCopyClick"/>

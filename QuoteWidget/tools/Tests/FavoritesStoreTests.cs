@@ -232,4 +232,33 @@ public class FavoritesStoreTests : IDisposable
         Assert.DoesNotContain("备注：", File.ReadAllText(md));
         Assert.DoesNotContain("备注：", File.ReadAllText(txt));
     }
+
+    // ———————— 损坏文件备份与原子写（W3） ————————
+
+    [Fact]
+    public void 损坏文件_加载当作空并生成损坏备份_原文件保留()
+    {
+        File.WriteAllText(_filePath, "{{{ 这不是合法 JSON");
+
+        var store = NewStore();
+        store.Load(); // 不抛异常
+
+        Assert.Empty(store.Items); // 损坏 → 当作空收藏夹
+        var backup = Assert.Single(Directory.GetFiles(_tempDir, "favorites.损坏备份-*.json"));
+        Assert.Equal("{{{ 这不是合法 JSON", File.ReadAllText(backup)); // 备份内容 = 损坏内容
+        Assert.Equal("{{{ 这不是合法 JSON", File.ReadAllText(_filePath)); // 原文件不删
+    }
+
+    [Fact]
+    public void 保存_原子替换_不残留临时文件且可再次加载()
+    {
+        var store = NewStore();
+        store.Toggle(new Quote { Text = "原子写句子", Source = "出处" });
+
+        Assert.Empty(Directory.GetFiles(_tempDir, "*.tmp")); // 临时文件已被原子替换掉
+        var reloaded = NewStore();
+        reloaded.Load();
+        Assert.Equal("原子写句子", Assert.Single(reloaded.Items).Text);
+        Assert.Equal("出处", Assert.Single(reloaded.Items).Source);
+    }
 }

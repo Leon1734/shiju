@@ -35,10 +35,13 @@ public partial class WidgetWindow : Window
     private bool _started;
     private bool _hovering;
     private bool _dragging;
-    private bool _userForcedVisible;
     private bool _autoPaused;
     private bool _firstQuoteShown;
     private Point _mouseDownPoint;
+
+    /// <summary>卡片流光渐变的旋转变换与动画（隐藏时暂停、显示时恢复，见 WidgetWindow.V3.cs）。</summary>
+    private RotateTransform? _flowRotate;
+    private DoubleAnimation? _flowAnim;
 
     /// <summary>当前窗口是否运行在亚克力背景模式（由 App 在重建时决定）。</summary>
     public bool IsAcrylicMode { get; }
@@ -116,11 +119,18 @@ public partial class WidgetWindow : Window
             _powerHandler = (_, args) =>
             {
                 if (args.Mode == Microsoft.Win32.PowerModes.Resume) OnWakeRecover();
+                else if (args.Mode == Microsoft.Win32.PowerModes.Suspend) SpeechService.Instance.Stop();
             };
             Microsoft.Win32.SystemEvents.PowerModeChanged += _powerHandler;
             _sessionHandler = (_, args) =>
             {
                 if (args.Reason == Microsoft.Win32.SessionSwitchReason.SessionUnlock) OnWakeRecover();
+                else if (args.Reason == Microsoft.Win32.SessionSwitchReason.SessionLock)
+                {
+                    // 锁屏期间没人看：停止朗读并交还工作集
+                    SpeechService.Instance.Stop();
+                    MemoryTrimmer.Trim();
+                }
             };
             Microsoft.Win32.SystemEvents.SessionSwitch += _sessionHandler;
         }
@@ -128,6 +138,8 @@ public partial class WidgetWindow : Window
 
         ApplySettings();
         ApplyStoredPosition();
+        InitV3();
+        ApplySpeechUi();
 
         Loaded += (_, _) =>
         {
@@ -141,6 +153,7 @@ public partial class WidgetWindow : Window
             else
                 _ = SwitchQuoteAsync(forceNew: true);
             _ = MaybeShowOnboardingAsync();
+            _ = TrimAfterStartupAsync();
         };
         ContentRendered += (_, _) => ClampIntoScreen();
         SourceInitialized += (_, _) =>
@@ -157,7 +170,10 @@ public partial class WidgetWindow : Window
         _minuteTimer.Stop();
         _toastTimer.Stop();
         _typeTimer.Stop();
+        _desktopTimer.Stop();
         _onboardingTimer?.Stop();
+        _tempTopTimer?.Stop();
+        DisposeV3();
         if (_settingsHandler != null) AppServices.Settings.PropertyChanged -= _settingsHandler;
         if (_favoritesHandler != null) AppServices.Favorites.Changed -= _favoritesHandler;
         if (_wallpaperHandler != null) WallpaperService.Changed -= _wallpaperHandler;
@@ -245,15 +261,9 @@ public partial class WidgetWindow : Window
         PushToDesktopLayer();
     }
 
-    /// <summary>用户手动显示挂件：直到下次回到桌面之前不再自动隐藏。</summary>
-    public void NotifyUserShown()
-    {
-        _userForcedVisible = true;
-    }
-
     private DispatcherTimer? _tempTopTimer;
 
-    /// <summary>桌面层模式下，临时把挂件置顶 30 秒（托盘"显示挂件"调用），
+    /// <summary>桌面层模式下，临时把挂件置顶 30 秒（托盘"显示挂件"、其它窗口"显示到挂件"调用），
     /// 让用户能在被窗口遮挡时看到/操作它，到时自动压回桌面层。</summary>
     public void TempRaiseForTray()
     {
@@ -309,6 +319,7 @@ public partial class WidgetWindow : Window
             if (!_minuteTimer.IsEnabled) _minuteTimer.Start();
             UpdateAutoTimer();
             ApplyDisplayMode();
+            SetCardFlowAnimation(true);
         }
         else
         {
@@ -316,6 +327,9 @@ public partial class WidgetWindow : Window
             _minuteTimer.Stop();
             _toastTimer.Stop();
             StopTypewriter();
+            SpeechService.Instance.Stop();   // 没人看就不念
+            SetCardFlowAnimation(false);     // 没人看就不渲染流光
+            MemoryTrimmer.Trim();            // 没人看就把工作集交还系统
         }
     }
 
@@ -379,7 +393,7 @@ public partial class WidgetWindow : Window
         }
     }
 
-    /// <summary>外部定位展示（收藏夹双击跳转），不写入浏览历史。</summary>
+    /// <summary>外部定位展示（收藏夹 / 最近遇见 / 我的拾句的"显示到挂件"），不写入浏览历史，也不算一次"遇见"。</summary>
     public async void DisplayQuote(Quote quote)
     {
         if (_switching) return;
@@ -387,7 +401,7 @@ public partial class WidgetWindow : Window
         try
         {
             await FadeOutAsync();
-            PresentQuote(quote);
+            PresentQuote(quote, recordEncounter: false);
             ClampIntoScreen();
             FadeIn();
         }
@@ -419,8 +433,8 @@ public partial class WidgetWindow : Window
         }
     }
 
-    /// <summary>设置当前句子内容并按设置决定是否打字机逐字显示。</summary>
-    private void PresentQuote(Quote quote)
+    /// <summary>设置当前句子内容并按设置决定是否打字机逐字显示；顺带记录"遇见"与自动朗读。</summary>
+    private void PresentQuote(Quote quote, bool recordEncounter = true)
     {
         if (!_firstQuoteShown)
         {
@@ -431,6 +445,7 @@ public partial class WidgetWindow : Window
         _vm.SetTranslation(null); // 换句清空上一句的译文
         StopTypewriter();
         _foldedFirstLine = null;
+        RecordEncounter(quote, recordEncounter);
 
         if (AppServices.Settings.FoldMultiLine && quote.Text.Contains('\n'))
         {
@@ -438,11 +453,13 @@ public partial class WidgetWindow : Window
             _foldedFirstLine = quote.Text.Split('\n')[0].Trim();
             _vm.SetPreviewText(_foldedFirstLine);
             ClampIntoScreen();
+            MaybeAutoRead();
             return;
         }
 
         if (AppServices.Settings.Typewriter && quote.Text.Length > 0)
             StartTypewriter(quote.Text);
+        MaybeAutoRead();
     }
 
     /// <summary>翻译当前句子并把译文显示在挂件上。</summary>
@@ -599,7 +616,6 @@ public partial class WidgetWindow : Window
         var textColor = adaptive
             ? (darkWallpaper ? Colors.White : Color.FromRgb(0x2D, 0x34, 0x36))
             : ParseColor(s.TextColor, "#FFFFFF");
-        Root.SetValue(TextElement.ForegroundProperty, new SolidColorBrush(textColor));
         QuoteText.FontFamily = new FontFamily(s.FontFamily);
         QuoteText.FontSize = s.FontSize;
         QuoteText.FontWeight = s.Bold ? FontWeights.Bold : FontWeights.Normal;
@@ -611,6 +627,7 @@ public partial class WidgetWindow : Window
 
         // 文字颜色：七彩彩虹（正文+出处+译文全部）> 单色渐变 > 纯色
         Root.SetValue(TextElement.ForegroundProperty, new SolidColorBrush(textColor));
+        Foreground = new SolidColorBrush(textColor); // 悬停控制条按钮经样式绑定跟随这个颜色（见 App.xaml FlatButton）
         if (s.RainbowText)
         {
             QuoteText.Foreground = MakeRainbowBrush();
@@ -673,6 +690,7 @@ public partial class WidgetWindow : Window
         UpdateAutoTimer();
         ApplyFoldState();
         ApplyDisplayMode();
+        ApplySpeechUi();
     }
 
     /// <summary>多行句折叠：只显示第一行，悬停展开全文（打字机在折叠时停用）。</summary>
@@ -736,8 +754,9 @@ public partial class WidgetWindow : Window
         return Color.FromRgb(F(c.R), F(c.G), F(c.B));
     }
 
-    /// <summary>流光渐变卡片：主色向亮/暗各延伸一档，渐变方向缓慢旋转。</summary>
-    private static Brush MakeFlowGradient(Color baseColor, byte alpha)
+    /// <summary>流光渐变卡片：主色向亮/暗各延伸一档，渐变方向缓慢旋转。
+    /// 旋转限制在 12 帧/秒（36 秒一圈，肉眼无差别），避免整个窗口被拖成 60 帧/秒持续重绘。</summary>
+    private Brush MakeFlowGradient(Color baseColor, byte alpha)
     {
         Color Shift(Color c, double amount)
         {
@@ -754,10 +773,11 @@ public partial class WidgetWindow : Window
         brush.GradientStops.Add(new GradientStop(Shift(baseColor, 0.14), 0));
         brush.GradientStops.Add(new GradientStop(Color.FromArgb(alpha, baseColor.R, baseColor.G, baseColor.B), 0.5));
         brush.GradientStops.Add(new GradientStop(Shift(baseColor, -0.14), 1));
-        brush.RelativeTransform = new RotateTransform(0, 0.5, 0.5);
-        brush.RelativeTransform.BeginAnimation(
-            RotateTransform.AngleProperty,
-            new DoubleAnimation(0, 360, TimeSpan.FromSeconds(36)) { RepeatBehavior = RepeatBehavior.Forever });
+        _flowRotate = new RotateTransform(0, 0.5, 0.5);
+        brush.RelativeTransform = _flowRotate;
+        _flowAnim = new DoubleAnimation(0, 360, TimeSpan.FromSeconds(36)) { RepeatBehavior = RepeatBehavior.Forever };
+        Timeline.SetDesiredFrameRate(_flowAnim, 12);
+        _flowRotate.BeginAnimation(RotateTransform.AngleProperty, _flowAnim);
         return brush;
     }
 

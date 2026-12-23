@@ -54,7 +54,12 @@ public static class SettingsStore
             if (File.Exists(FilePath))
                 loaded = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath), Options);
         }
-        catch { /* 配置损坏时回退默认值 */ }
+        catch (Exception ex)
+        {
+            // 配置损坏：记日志、留备份（不删原文件），回退默认值
+            Log.Warn("settings.json 损坏，已回退默认设置：" + FilePath + "（" + ex.Message + "）");
+            FavoritesStore.BackupCorruptFile(FilePath);
+        }
         loaded ??= new AppSettings();
 
         // v2 配置默认半透明卡片，用户反馈边框突兀：v3 起默认全透明纯文字
@@ -72,7 +77,10 @@ public static class SettingsStore
         try
         {
             Directory.CreateDirectory(DataDir);
-            File.WriteAllText(FilePath, JsonSerializer.Serialize(settings, Options));
+            // 原子写（与 FavoritesStore/EncounterLog 一致）：先写临时文件再 File.Move 覆盖
+            var tmp = FilePath + ".tmp";
+            File.WriteAllText(tmp, JsonSerializer.Serialize(settings, Options));
+            File.Move(tmp, FilePath, overwrite: true);
         }
         catch { /* 保存失败不打断运行，下次改动再试 */ }
     }

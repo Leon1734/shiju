@@ -4,12 +4,16 @@
              ShutdownMode="OnExplicitShutdown">
     <Application.Resources>
 
-        <!-- 挂件上的扁平小按钮：透明底，悬停浮出浅色圆角底 -->
+        <!-- 挂件上的扁平小按钮：透明底，悬停浮出浅色圆角底。
+             Foreground 必须显式跟随窗口文字色：WPF 主题默认给 Button 设了黑色前景，
+             它的优先级高于"继承"，不绑的话在深色壁纸/深色卡片上按钮字是黑的、几乎看不见 -->
         <Style x:Key="FlatButton" TargetType="{x:Type Button}">
+            <Setter Property="Foreground" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Window}}"/>
             <Setter Property="Background" Value="Transparent"/>
             <Setter Property="BorderThickness" Value="0"/>
-            <Setter Property="Padding" Value="9,4"/>
-            <Setter Property="Margin" Value="3,0"/>
+            <!-- 内边距与间距收紧：默认宽度 420 下 7 个按钮正好排成一行 -->
+            <Setter Property="Padding" Value="7,4"/>
+            <Setter Property="Margin" Value="2,0"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="FontSize" Value="12"/>
             <Setter Property="Focusable" Value="False"/>
@@ -60,6 +64,34 @@
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="Bd" Property="Background" Value="#F0F0F6"/>
                                 <Setter TargetName="Bd" Property="BorderBrush" Value="#B8B8C4"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 列表行（最近遇见 / 我的拾句）：WPF 默认 ListView 行文字是蓝色且选中态对比度差，统一成深色 + 浅蓝选中底 -->
+        <Style x:Key="QuoteListViewItem" TargetType="ListViewItem">
+            <Setter Property="Foreground" Value="#2D2D3A"/>
+            <Setter Property="Padding" Value="8,6"/>
+            <Setter Property="SnapsToDevicePixels" Value="True"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListViewItem">
+                        <Border x:Name="Bd" Background="Transparent" CornerRadius="6"
+                                Padding="{TemplateBinding Padding}">
+                            <GridViewRowPresenter Content="{TemplateBinding Content}"
+                                                  Columns="{TemplateBinding GridView.ColumnCollection}"
+                                                  VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#EEF1F8"/>
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#DCE6F8"/>
+                                <Setter Property="Foreground" Value="#1D4ED8"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>

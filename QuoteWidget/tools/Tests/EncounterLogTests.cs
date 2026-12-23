@@ -151,6 +151,8 @@ public class EncounterLogTests : IDisposable
             Record(log, "防抖句子", "出处", new DateTime(2026, 9, 1, 8, 0, 0));
             // 不调用 Flush：等 2 秒防抖计时器自动落盘
             Thread.Sleep(3000);
+            // Dispose 会 Flush 补写，必须先断言文件已存在，才能真正验证计时器写盘
+            Assert.True(File.Exists(_path), "防抖计时器应在约 2 秒后自动落盘");
         }
 
         using var again = new EncounterLog(_path, 0);

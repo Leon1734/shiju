@@ -234,6 +234,126 @@ public class PickServiceTests : IDisposable
         Assert.False(string.IsNullOrEmpty(error));
     }
 
+    // ———————— 入口校验（S1/W1）：写入内容必须能被 ParseBankFile 原样读回 ————————
+
+    [Fact]
+    public void 校验_A_整段只有出处_拒绝且不写文件()
+    {
+        Assert.False(_service.Add("——鲁迅", "", out var error));
+        Assert.Equal("内容只有出处，没有句子正文", error);
+        Assert.False(File.Exists(_filePath)); // 拒绝时不建文件
+        Assert.Empty(_service.Load());
+
+        Assert.False(_service.Add("——", "", out var dashError)); // 只有破折号本身同样拒绝
+        Assert.Equal("内容只有出处，没有句子正文", dashError);
+        Assert.False(File.Exists(_filePath));
+    }
+
+    [Fact]
+    public void 校验_B_句中间含破折号_拒绝且文件保持原样()
+    {
+        Assert.True(_service.Add("已有的一句", "旧出处", out _));
+
+        Assert.False(_service.Add("前段——中段\n后段", "", out var error));
+        Assert.Equal("句子中间的“——”会被当作出处分隔符，请删掉它或改用单个“—”", error);
+
+        var q = Assert.Single(_service.Load());
+        Assert.Equal("已有的一句", q.Text); // 原文件一个字都没动
+        Assert.Equal("旧出处", q.Source);
+    }
+
+    [Theory]
+    [InlineData("2. 第二行")]
+    [InlineData("2、第二行")]
+    [InlineData("2．第二行")]
+    public void 校验_C_续行以数字编号开头_拒绝且文件保持原样(string secondLine)
+    {
+        Assert.True(_service.Add("已有的一句", "", out _));
+
+        Assert.False(_service.Add($"第一行\n{secondLine}", "", out var error));
+        Assert.Equal("多行内容的续行不能以“数字.”开头（会被当作新句），请删掉行首编号", error);
+
+        Assert.Single(_service.Load()); // 原文件保持原样
+    }
+
+    [Fact]
+    public void 校验_D_文本含空行_空行被删除读回仍是一句()
+    {
+        Assert.True(_service.Add("上句\n\n下句", "", out _));
+        var parsed = QuoteRepository.ParseBankFile(_filePath, PickService.Category);
+        var q = Assert.Single(parsed); // 空行去掉：没有被拆成两条
+        Assert.Equal("上句\n下句", q.Text);
+    }
+
+    [Fact]
+    public void 校验_每行首尾空白被规整()
+    {
+        Assert.True(_service.Add("  第一行  \n\n   第二行   \n", "", out _));
+        var parsed = QuoteRepository.ParseBankFile(_filePath, PickService.Category);
+        var q = Assert.Single(parsed);
+        Assert.Equal("第一行\n第二行", q.Text);
+    }
+
+    [Fact]
+    public void 更新_改成只有出处_拒绝且原句不变()
+    {
+        _service.Add("旧句", "", out _);
+        Assert.False(_service.Update("旧句", "——只有出处", "", out var error));
+        Assert.Equal("内容只有出处，没有句子正文", error);
+        Assert.Equal("旧句", Assert.Single(_service.Load()).Text);
+    }
+
+    // ———————— 往返（Add 规整 → ParseBankFile 读回一致） ————————
+
+    [Fact]
+    public void 往返_多行句续行以井号开头_写读一致()
+    {
+        Assert.True(_service.Add("正文开始\n# 这是缩进注释\n结尾", "", out _));
+        var parsed = QuoteRepository.ParseBankFile(_filePath, PickService.Category);
+        var q = Assert.Single(parsed);
+        Assert.Equal("正文开始\n# 这是缩进注释\n结尾", q.Text); // 续行以 # 开头不再被当作标题丢弃
+        Assert.Equal("", q.Source);
+    }
+
+    [Fact]
+    public void 往返_多行句续行以三横线开头_写读一致()
+    {
+        Assert.True(_service.Add("正文开始\n--- 这是续行内容", "", out _));
+        var parsed = QuoteRepository.ParseBankFile(_filePath, PickService.Category);
+        var q = Assert.Single(parsed);
+        Assert.Equal("正文开始\n--- 这是续行内容", q.Text);
+    }
+
+    [Fact]
+    public void 往返_出处为空且句内自带破折号出处_Add层拆出()
+    {
+        Assert.True(_service.Add("知足常乐——老子", "", out _));
+        var parsed = QuoteRepository.ParseBankFile(_filePath, PickService.Category);
+        var q = Assert.Single(parsed);
+        Assert.Equal("知足常乐", q.Text);
+        Assert.Equal("老子", q.Source);
+    }
+
+    [Fact]
+    public void 往返_句内多个破折号_取最后一个拆出处()
+    {
+        Assert.True(_service.Add("生活如此艰辛？——总是如此。——《这个杀手不太冷》", "", out _));
+        var parsed = QuoteRepository.ParseBankFile(_filePath, PickService.Category);
+        var q = Assert.Single(parsed);
+        Assert.Equal("生活如此艰辛？——总是如此。", q.Text);
+        Assert.Equal("《这个杀手不太冷》", q.Source);
+    }
+
+    [Fact]
+    public void 往返_末行只有破折号出处_正文保留出处拆出()
+    {
+        Assert.True(_service.Add("正文\n——尾行出处", "", out _));
+        var parsed = QuoteRepository.ParseBankFile(_filePath, PickService.Category);
+        var q = Assert.Single(parsed);
+        Assert.Equal("正文", q.Text);
+        Assert.Equal("尾行出处", q.Source);
+    }
+
     // ———————— Changed 事件 ————————
 
     [Fact]

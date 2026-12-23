@@ -43,18 +43,40 @@ public class QuoteRepository
         return BuiltInBanks.Any(b => b.File.Equals(fileName, StringComparison.OrdinalIgnoreCase));
     }
 
+    /// <summary>启动加载：只有某个内置词库文件缺失/为空壳时才需要内嵌 quotes.json，否则不反序列化（省启动时间）。</summary>
     public void LoadFromResource()
     {
-        var info = Application.GetResourceStream(new Uri("pack://application:,,,/Assets/quotes.json"));
-        if (info != null)
+        _all = new List<Quote>();
+        ExportBuiltInBankFiles();
+    }
+
+    private bool _embeddedLoaded;
+
+    /// <summary>把内嵌的 quotes.json 读成句子列表（字段为小写：必须开启大小写不敏感匹配）。</summary>
+    private List<Quote> LoadEmbeddedQuotes()
+    {
+        _embeddedLoaded = true;
+        try
         {
+            var info = Application.GetResourceStream(new Uri("pack://application:,,,/Assets/quotes.json"));
+            if (info == null) return new List<Quote>();
             using var stream = info.Stream;
-            // quotes.json 由脚本生成，字段为小写：必须开启大小写不敏感匹配
             var options = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
             var file = JsonSerializer.Deserialize<QuotesFile>(stream, options);
-            _all = file?.Quotes?.Where(q => !string.IsNullOrWhiteSpace(q.Text)).ToList() ?? new List<Quote>();
+            return file?.Quotes?.Where(q => !string.IsNullOrWhiteSpace(q.Text)).ToList() ?? new List<Quote>();
         }
-        ExportBuiltInBankFiles();
+        catch (Exception ex)
+        {
+            Log.Warn("quotes: 内嵌词库读取失败 :: " + ex.Message);
+            return new List<Quote>();
+        }
+    }
+
+    /// <summary>按需加载内嵌词库（已加载过则直接返回内存中的列表）。</summary>
+    private List<Quote> EmbeddedQuotes()
+    {
+        if (!_embeddedLoaded) _all = LoadEmbeddedQuotes();
+        return _all;
     }
 
     /// <summary>把内置四类台词导出为词库文件夹里的 md 文件（已有内容的文件不覆盖，保留用户编辑）。</summary>
@@ -78,21 +100,25 @@ public class QuoteRepository
                 }
                 if (needsGenerate)
                 {
+                    var embedded = EmbeddedQuotes().Where(q => q.Category == category).ToList();
+                    if (embedded.Count == 0) continue; // 内嵌数据缺失：不要用空文件覆盖用户文件
                     var sb = new StringBuilder();
                     sb.AppendLine($"# {title}（可直接增删改：每行一句，—— 后为出处；删除本文件后重启程序会重新生成）");
                     int n = 0;
-                    foreach (var q in _all.Where(q => q.Category == category))
+                    foreach (var q in embedded)
                         sb.Append(++n).Append(". ").Append(q.Text)
                           .AppendLine(string.IsNullOrEmpty(q.Source) ? "" : $"——{q.Source}");
                     File.WriteAllText(path, sb.ToString(), new UTF8Encoding(false));
                 }
                 _diskSourced.Add(category); // 磁盘文件为准，内嵌数据不再参与，避免重复
             }
-            _all = _all.Where(q => !_diskSourced.Contains(q.Category)).ToList();
+            // 四类都已由磁盘文件负责：内嵌数据不再需要
+            if (_diskSourced.Count == BuiltInBanks.Length) _all = _all.Where(q => !_diskSourced.Contains(q.Category)).ToList();
         }
         catch
         {
             // 程序目录只读等场景：保留内嵌词库兜底，跳过磁盘扫描对应分类
+            _all = EmbeddedQuotes();
         }
     }
 
@@ -204,7 +230,7 @@ public class QuoteRepository
     /// 解析一个词库文件，支持多种写法混用：
     /// ① 单行句：句子——出处   ② 编号行：3. 句子——出处   ③ 多行句：缩进的行并入上一句
     /// （适合"英文 + 中文翻译"两行一句），直到遇到空行或新的编号行才结束。
-    /// 忽略空行 / #标题 / --- 分隔线 / README 文件。
+    /// 忽略空行 / 非缩进的 #标题 / --- 分隔线；缩进的行一律并入上一句（即使以 # 或 --- 开头）。
     /// </summary>
     public static List<Quote> ParseBankFile(string path, string category)
     {
@@ -239,9 +265,10 @@ public class QuoteRepository
                 Flush(); // 空行 = 分隔
                 continue;
             }
-            if (line.StartsWith("#") || line.StartsWith("---")) continue;
 
             bool indented = raw[0] == ' ' || raw[0] == '\t'; // 缩进行 = 上一句的续行
+            if (!indented && (line.StartsWith("#") || line.StartsWith("---"))) continue; // 仅非缩进的标题/分隔线才跳过
+
             var body = line;
             var m = Regex.Match(line, @"^(\d+)[\.、．]\s*(.+)$");
             if (m.Success)
@@ -318,6 +345,9 @@ public class QuoteRepository
             }
         }
         bool enforceTranslation = indentedPairs >= 1 && indentedPairs * 4 >= numberedCount;
+        // 「我的拾句」的缩进续行是原文换行（拾取时保留的多行句子），不是译文，不做"缺译文"检查
+        if (fileName.Equals(PickService.BankFileName, StringComparison.OrdinalIgnoreCase))
+            enforceTranslation = false;
         var seenLines = new Dictionary<string, int>(StringComparer.Ordinal);
         bool prevNumberedPending = false; // 上一个编号句还在等译文行
         int prevNumberedLine = 0;
@@ -341,9 +371,9 @@ public class QuoteRepository
                 contentSinceFlush = false;
                 continue;
             }
-            if (line.StartsWith("#") || line.StartsWith("---")) continue;
-
             bool indented = raw[0] == ' ' || raw[0] == '\t';
+            if (!indented && (line.StartsWith("#") || line.StartsWith("---"))) continue; // 与 ParseBankFile 同步：仅非缩进的标题/分隔线才跳过
+
             var m = Regex.Match(line, @"^(\d+)[\.、．]\s*(.*)$");
             string body;
             if (m.Success)
@@ -392,8 +422,35 @@ public class QuoteRepository
         return issues;
     }
 
-    private int DiskQuoteCount() =>
-        EnumerateBankFiles().Sum(f => ParseBankFile(f, "count").Count);
+    // 文件解析结果计数缓存（路径 -> 长度/修改时间/句数）：TotalCount 会在设置窗口里反复读取，避免每次全量解析
+    private static readonly Dictionary<string, (long Length, DateTime Written, int Count)> CountCache = new();
+
+    private int DiskQuoteCount()
+    {
+        int total = 0;
+        foreach (var file in EnumerateBankFiles())
+        {
+            int count;
+            try
+            {
+                var info = new FileInfo(file);
+                if (CountCache.TryGetValue(file, out var cached)
+                    && cached.Length == info.Length && cached.Written == info.LastWriteTimeUtc)
+                {
+                    total += cached.Count;
+                    continue;
+                }
+                count = ParseBankFile(file, "count").Count;
+                CountCache[file] = (info.Length, info.LastWriteTimeUtc, count);
+            }
+            catch
+            {
+                count = ParseBankFile(file, "count").Count;
+            }
+            total += count;
+        }
+        return total;
+    }
 
     /// <summary>
     /// 每日一句：按日期做种子从当前词库池确定性地取一句——

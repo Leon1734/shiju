@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.IO;
+using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using QuoteWidget.Models;
@@ -37,7 +38,33 @@ public class FavoritesStore
             Items.Clear();
             foreach (var item in list) Items.Add(item);
         }
-        catch { /* 文件损坏则当作空收藏夹 */ }
+        catch (Exception ex)
+        {
+            // 文件损坏：记日志、留备份，然后当作空收藏夹（不删原文件，便于人工找回）
+            Log.Warn("收藏夹文件损坏，已按空收藏夹处理：" + _filePath + "（" + ex.Message + "）");
+            BackupCorruptFile(_filePath);
+            Items.Clear();
+        }
+    }
+
+    /// <summary>
+    /// 把损坏的文件复制为「文件名.损坏备份-yyyyMMdd-HHmmss.扩展名」（同目录，不删原文件）。
+    /// 供 FavoritesStore 与 SettingsStore 的损坏处理共用；复制失败静默返回 null。
+    /// </summary>
+    public static string? BackupCorruptFile(string filePath)
+    {
+        try
+        {
+            var dir = Path.GetDirectoryName(filePath) ?? "";
+            var backup = Path.Combine(dir,
+                $"{Path.GetFileNameWithoutExtension(filePath)}.损坏备份-{DateTime.Now:yyyyMMdd-HHmmss}{Path.GetExtension(filePath)}");
+            File.Copy(filePath, backup, overwrite: true);
+            return backup;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     public bool Contains(string text) => Items.Any(i => i.Text == text);
@@ -123,7 +150,10 @@ public class FavoritesStore
         {
             var dir = Path.GetDirectoryName(_filePath);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-            File.WriteAllText(_filePath, JsonSerializer.Serialize(Items.ToList(), Options));
+            // 原子写：先写临时文件再 File.Move 覆盖，断电/崩溃不会留下半截 JSON
+            var tmp = _filePath + ".tmp";
+            File.WriteAllText(tmp, JsonSerializer.Serialize(Items.ToList(), Options), new UTF8Encoding(false));
+            File.Move(tmp, _filePath, overwrite: true);
         }
         catch { }
     }

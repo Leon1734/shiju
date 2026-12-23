@@ -21,7 +21,7 @@ public partial class TranslateWindow : Window
         EngineCombo.DisplayMemberPath = nameof(EngineItem.Label);
         EngineCombo.SelectedValuePath = nameof(EngineItem.Kind);
         EngineCombo.SelectedValue = AppServices.Settings.TranslateEngine;
-        RestoreBounds();
+        RestoreSavedBounds();
         UpdateStatus();
         InputBox.Focus();
     }
@@ -78,7 +78,7 @@ public partial class TranslateWindow : Window
     }
 
     /// <summary>恢复上次的窗口位置与大小（首次打开则保持默认居中）。</summary>
-    private void RestoreBounds()
+    private void RestoreSavedBounds()
     {
         var bounds = AppServices.Settings.TranslateBounds;
         if (bounds is not { Length: 4 } || bounds[2] < 380 || bounds[3] < 300) return;

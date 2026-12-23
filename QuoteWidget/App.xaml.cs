@@ -13,14 +13,18 @@ public partial class App : Application
 {
     private const string MutexName = @"Local\QuoteWidget_SingleInstance";
     private const string WakeName = @"Local\QuoteWidget_Wake";
+    private const string ExitName = @"Local\QuoteWidget_Exit";
 
     private Mutex? _mutex;
     private EventWaitHandle? _wake;
+    private EventWaitHandle? _exit;
     private WinForms.NotifyIcon? _tray;
     private WidgetWindow? _widget;
     private SettingsWindow? _settingsWindow;
     private FavoritesWindow? _favoritesWindow;
     private TranslateWindow? _translateWindow;
+    private HistoryWindow? _historyWindow;
+    private MyQuotesWindow? _myQuotesWindow;
     private HotkeyService? _hotkeys;
 
     /// <summary>新的 App 实例，用于在窗口/页面中直接访问应用级操作。</summary>
@@ -32,6 +36,7 @@ public partial class App : Application
     {
         base.OnStartup(e);
         DispatcherUnhandledException += OnDispatcherException;
+        StartupTrace.Mark("入口");
 
         // 开机自启延迟：--autostart-delay=30（错开开机高峰；此期间已占单实例位）
         int delaySeconds = 0;
@@ -39,6 +44,14 @@ public partial class App : Application
         {
             var m = System.Text.RegularExpressions.Regex.Match(arg, @"^--autostart-delay=(\d+)$");
             if (m.Success) delaySeconds = int.Parse(m.Groups[1].Value);
+        }
+
+        if (e.Args.Contains("--exit"))
+        {
+            // 命令行优雅退出：通知已在运行的实例（由它正常走退出流程）；没有实例时静默退出
+            try { EventWaitHandle.OpenExisting(ExitName).Set(); } catch { }
+            Shutdown();
+            return;
         }
 
         _mutex = new Mutex(true, MutexName, out bool isNew);
@@ -84,6 +97,27 @@ public partial class App : Application
             }
         });
 
+        // 另一实例执行 QuoteWidget.exe --exit 时优雅退出（脚本 / 测量用）
+        _exit = new EventWaitHandle(false, EventResetMode.AutoReset, ExitName);
+        Task.Run(() =>
+        {
+            while (_exit.WaitOne())
+            {
+                try
+                {
+                    Dispatcher.Invoke(() =>
+                    {
+                        Log.Info("收到 --exit，退出程序");
+                        Shutdown();
+                    });
+                }
+                catch { }
+            }
+        });
+
+        // 「我的拾句」文件变化后重新加载词库（拾取 / 管理窗口增删改）
+        PickService.Instance.Changed += () => Dispatcher.Invoke(() => AppServices.Quotes.Reload(AppServices.Settings));
+
         HookSettingsSideEffects();
 
         _widget = new WidgetWindow();
@@ -102,7 +136,27 @@ public partial class App : Application
         if (e.Args.Contains("--open-settings")) ShowSettings();
         if (e.Args.Contains("--open-translate")) ShowTranslate();
         if (e.Args.Contains("--open-favorites")) ShowFavorites();
+        if (e.Args.Contains("--open-history")) ShowHistory();
+        if (e.Args.Contains("--open-myquotes")) ShowMyQuotes();
         if (e.Args.Contains("--open-shutdown")) ShowShutdownDialog();
+        if (e.Args.Contains("--self-test")) _ = RunSelfTestAsync();
+    }
+
+    /// <summary>自检模式：等挂件首句就绪后跑一遍冒烟测试，按结果设置退出码后退出。</summary>
+    private async Task RunSelfTestAsync()
+    {
+        await Task.Delay(2500);
+        int failures;
+        try
+        {
+            failures = await SelfTest.RunAsync();
+        }
+        catch (Exception ex)
+        {
+            Log.Error("selftest: 未捕获异常", ex);
+            failures = 1;
+        }
+        Shutdown(failures == 0 ? 0 : 2);
     }
 
     /// <summary>清理上次升级留下的缓存文件（下载包/替换脚本）。</summary>
@@ -208,6 +262,7 @@ public partial class App : Application
             var fresh = new WidgetWindow();
             _widget = fresh;
             MainWindow = fresh;
+            old?.PermitClose();
             old?.Close();
             if (wasVisible) fresh.Show();
             _hotkeys?.Attach(fresh);
@@ -350,6 +405,12 @@ public partial class App : Application
         Log.Info("拾句退出");
         try
         {
+            SpeechService.Instance.Stop();
+            EncounterLog.Instance.Flush(); // 遇见历史有 2 秒防抖，退出前必须落盘
+        }
+        catch { }
+        try
+        {
             _widget?.SavePositionNow();
             SettingsStore.Save(AppServices.Settings);
         }
@@ -425,6 +486,8 @@ public partial class App : Application
                 case HotkeyService.Action.Favorite: _widget?.FavoriteCurrent(); break;
                 case HotkeyService.Action.Toggle: ToggleWidget(); break;
                 case HotkeyService.Action.Pause: _widget?.ToggleAutoPause(); break;
+                case HotkeyService.Action.Speak: _widget?.ToggleSpeech(); break;
+                case HotkeyService.Action.Pick: _widget?.PickFromClipboard(); break;
             }
         };
         ApplyHotkeys();
@@ -433,7 +496,8 @@ public partial class App : Application
             if (_suppressHotkeyHook) return;
             if (args.PropertyName is nameof(AppSettings.HotkeySwitch)
                 or nameof(AppSettings.HotkeyFavorite) or nameof(AppSettings.HotkeyToggle)
-                or nameof(AppSettings.HotkeyPause))
+                or nameof(AppSettings.HotkeyPause) or nameof(AppSettings.HotkeySpeech)
+                or nameof(AppSettings.HotkeyPick))
             {
                 ApplyHotkeys();
             }
@@ -458,6 +522,8 @@ public partial class App : Application
                     case HotkeyService.Action.Favorite: AppServices.Settings.HotkeyFavorite = combo; break;
                     case HotkeyService.Action.Toggle: AppServices.Settings.HotkeyToggle = combo; break;
                     case HotkeyService.Action.Pause: AppServices.Settings.HotkeyPause = combo; break;
+                    case HotkeyService.Action.Speak: AppServices.Settings.HotkeySpeech = combo; break;
+                    case HotkeyService.Action.Pick: AppServices.Settings.HotkeyPick = combo; break;
                 }
                 Log.Info($"hotkey: {action} 已自动改用备用组合「{combo}」并写回设置");
             }
@@ -477,10 +543,13 @@ public partial class App : Application
         menu.Items.Add("下一句", null, (_, _) => _widget?.NextQuote(forceNew: false));
         menu.Items.Add("随机换句", null, (_, _) => _widget?.NextQuote(forceNew: true));
         menu.Items.Add("今日一句", null, (_, _) => _widget?.ShowDaily());
+        var speechItem = new WinForms.ToolStripMenuItem("朗读当前句", null, (_, _) => _widget?.ToggleSpeech());
+        menu.Items.Add(speechItem);
         menu.Items.Add(new WinForms.ToolStripSeparator());
 
         menu.Items.Add("生成分享图", null, (_, _) => _widget?.ShareCurrent());
         menu.Items.Add("收藏当前句子", null, (_, _) => _widget?.FavoriteCurrent());
+        menu.Items.Add("拾取剪贴板到「我的拾句」", null, (_, _) => _widget?.PickFromClipboard());
         menu.Items.Add(new WinForms.ToolStripSeparator());
 
         var showHideItem = new WinForms.ToolStripMenuItem("显示 / 隐藏挂件");
@@ -489,6 +558,8 @@ public partial class App : Application
 
         menu.Items.Add("翻译小窗", null, (_, _) => ShowTranslate());
         menu.Items.Add("收藏夹", null, (_, _) => ShowFavorites());
+        menu.Items.Add("最近遇见…", null, (_, _) => ShowHistory());
+        menu.Items.Add("我的拾句…", null, (_, _) => ShowMyQuotes());
         menu.Items.Add("设置", null, (_, _) => ShowSettings());
         menu.Items.Add(new WinForms.ToolStripSeparator());
 
@@ -581,6 +652,9 @@ public partial class App : Application
                 { IsVisible: true } => "隐藏挂件（当前：显示中）",
                 _ => "显示挂件（当前：已隐藏）"
             };
+
+            speechItem.Text = SpeechService.Instance.IsSpeaking ? "停止朗读" : "朗读当前句";
+            speechItem.Enabled = AppServices.Settings.SpeechEnabled;
         };
 
         var iconStream = GetResourceStream(new Uri("pack://application:,,,/Assets/icon.ico"))!.Stream;
@@ -617,20 +691,21 @@ public partial class App : Application
         else
         {
             _widget.Show();
-            _widget.NotifyUserShown();
         }
     }
 
     public void ShowWidget()
     {
         _widget?.Show();
-        _widget?.NotifyUserShown();
     }
 
+    /// <summary>把一句话显示到挂件上（收藏夹 / 最近遇见 / 我的拾句的"显示到挂件"）。
+    /// 桌面层模式下挂件在最底层会被窗口挡住，所以临时置顶 30 秒让用户能看到。</summary>
     public void ShowQuote(Quote quote)
     {
         if (_widget == null) return;
-        _widget.Show();
+        if (AppServices.Settings.DesktopOnlyWidget) _widget.TempRaiseForTray();
+        else _widget.Show();
         _widget.DisplayQuote(quote);
     }
 
@@ -655,6 +730,32 @@ public partial class App : Application
         }
         _favoritesWindow.Show();
         _favoritesWindow.Activate();
+    }
+
+    /// <summary>最近遇见 / 找一句。</summary>
+    public void ShowHistory()
+    {
+        if (_historyWindow == null)
+        {
+            _historyWindow = new HistoryWindow();
+            _historyWindow.QuoteRequested += ShowQuote;
+            _historyWindow.Closed += (_, _) => _historyWindow = null;
+        }
+        _historyWindow.Show();
+        _historyWindow.Activate();
+    }
+
+    /// <summary>我的拾句（拾取到的句子的管理窗口）。</summary>
+    public void ShowMyQuotes()
+    {
+        if (_myQuotesWindow == null)
+        {
+            _myQuotesWindow = new MyQuotesWindow();
+            _myQuotesWindow.QuoteRequested += ShowQuote;
+            _myQuotesWindow.Closed += (_, _) => _myQuotesWindow = null;
+        }
+        _myQuotesWindow.Show();
+        _myQuotesWindow.Activate();
     }
 
     public void ShowTranslate(string? prefill = null)

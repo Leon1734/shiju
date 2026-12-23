@@ -51,6 +51,7 @@
                     <!-- 列表 + 空提示（叠加在同一格） -->
                     <Grid>
                         <ListView x:Name="List" SelectionMode="Single"
+                                  ItemContainerStyle="{StaticResource QuoteListViewItem}"
                                   BorderThickness="0" Background="Transparent"
                                   HorizontalContentAlignment="Stretch"
                                   ScrollViewer.HorizontalScrollBarVisibility="Disabled"
@@ -96,6 +97,7 @@
 
                     <!-- 结果列表 -->
                     <ListView x:Name="FindList" SelectionMode="Single"
+                              ItemContainerStyle="{StaticResource QuoteListViewItem}"
                               BorderThickness="0" Background="Transparent"
                               HorizontalContentAlignment="Stretch"
                               ScrollViewer.HorizontalScrollBarVisibility="Disabled">

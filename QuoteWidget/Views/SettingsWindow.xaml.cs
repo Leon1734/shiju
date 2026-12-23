@@ -53,6 +53,9 @@ public partial class SettingsWindow : Window
     /// <summary>用 record（属性）而非元组（字段）：WPF 的 DisplayMemberPath/SelectedValuePath 取不到元组字段。</summary>
     private sealed record BgModeItem(BackgroundMode Value, string Label);
     private sealed record ComboItem(int Value, string Label);
+    private sealed record VoiceItem(string Id, string Label);
+
+    private bool _ready;
 
     public SettingsWindow()
     {
@@ -81,6 +84,8 @@ public partial class SettingsWindow : Window
         BuildEngineCombo();
         BuildAutostartDelayCombo();
         InitHotkeyBoxes();
+        InitSpeechControls();
+        InitEncounterControls();
         ApplyEngineRows();
 
         VersionText.Text = $"当前版本 v{UpdateChecker.CurrentVersion().ToString(3)}";
@@ -90,6 +95,7 @@ public partial class SettingsWindow : Window
         ApplyBgControlsEnabled();
         ApplyDailyModeEnabled();
         RefreshPoolCount();
+        _ready = true; // 控件初值都已回填，此后的事件才算用户操作
 
         _settings.PropertyChanged += (_, args) =>
         {
@@ -418,6 +424,8 @@ public partial class SettingsWindow : Window
         HotkeyFavBox.Text = _settings.HotkeyFavorite;
         HotkeyToggleBox.Text = _settings.HotkeyToggle;
         HotkeyPauseBox.Text = _settings.HotkeyPause;
+        HotkeySpeechBox.Text = _settings.HotkeySpeech;
+        HotkeyPickBox.Text = _settings.HotkeyPick;
     }
 
     /// <summary>快捷键录入：点击输入框后直接按组合键；Esc/退格清除。</summary>
@@ -458,7 +466,107 @@ public partial class SettingsWindow : Window
             case nameof(HotkeyFavBox): _settings.HotkeyFavorite = box.Text; break;
             case nameof(HotkeyToggleBox): _settings.HotkeyToggle = box.Text; break;
             case nameof(HotkeyPauseBox): _settings.HotkeyPause = box.Text; break;
+            case nameof(HotkeySpeechBox): _settings.HotkeySpeech = box.Text; break;
+            case nameof(HotkeyPickBox): _settings.HotkeyPick = box.Text; break;
         }
+    }
+
+    // ———————— 语音朗读 ————————
+
+    private void InitSpeechControls()
+    {
+        SpeechVoiceCombo.DisplayMemberPath = nameof(VoiceItem.Label);
+        SpeechVoiceCombo.SelectedValuePath = nameof(VoiceItem.Id);
+        RefreshVoiceList();
+        SpeechRateSlider.Value = _settings.SpeechRate;
+        SpeechVolumeSlider.Value = _settings.SpeechVolume;
+        UpdateSpeechLabels();
+    }
+
+    /// <summary>语音下拉：首项"自动"，其后是本机已安装的语音；保存的是语音令牌 Id。</summary>
+    private void RefreshVoiceList()
+    {
+        var selected = _settings.SpeechVoice;
+        var items = new List<VoiceItem> { new("", "自动（按句子语言选择）") };
+        foreach (var voice in SpeechService.Instance.GetVoices())
+            items.Add(new VoiceItem(voice.Id, voice.Description));
+        SpeechVoiceCombo.ItemsSource = items;
+        SpeechVoiceCombo.SelectedValue = items.Any(i => i.Id == selected) ? selected : "";
+    }
+
+    private void OnSpeechVoiceChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_ready) return;
+        _settings.SpeechVoice = SpeechVoiceCombo.SelectedValue as string ?? "";
+    }
+
+    private void OnSpeechSliderChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (!_ready) return;
+        _settings.SpeechRate = (int)Math.Round(SpeechRateSlider.Value);
+        _settings.SpeechVolume = (int)Math.Round(SpeechVolumeSlider.Value / 5) * 5;
+        UpdateSpeechLabels();
+    }
+
+    private void UpdateSpeechLabels()
+    {
+        int rate = (int)Math.Round(SpeechRateSlider.Value);
+        SpeechRateText.Text = rate == 0 ? "正常" : rate > 0 ? $"加快 {rate}" : $"减慢 {-rate}";
+        SpeechVolumeText.Text = ((int)Math.Round(SpeechVolumeSlider.Value / 5) * 5).ToString();
+    }
+
+    /// <summary>试听：用当前语音/语速/音量读一段中英示例。</summary>
+    private void OnSpeechPreview(object sender, RoutedEventArgs e)
+    {
+        var speech = SpeechService.Instance;
+        if (!speech.IsAvailable)
+        {
+            MessageBox.Show("本机没有可用的语音引擎（Windows 语音组件缺失）。", "拾句",
+                MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+        speech.Speak("你好，这是拾句的朗读试听。Hello, this is a test.",
+            _settings.SpeechRate, _settings.SpeechVolume, _settings.SpeechVoice);
+    }
+
+    private void OnSpeechStop(object sender, RoutedEventArgs e) => SpeechService.Instance.Stop();
+
+    // ———————— 遇见历史与拾取 ————————
+
+    private void InitEncounterControls()
+    {
+        EncounterMaxCombo.ItemsSource = new List<ComboItem>
+        {
+            new(500, "500 条"), new(1000, "1000 条"), new(2000, "2000 条"), new(5000, "5000 条")
+        };
+        EncounterMaxCombo.DisplayMemberPath = nameof(ComboItem.Label);
+        EncounterMaxCombo.SelectedValuePath = nameof(ComboItem.Value);
+        EncounterMaxCombo.SelectedValue = _settings.EncounterLogMax;
+        EncounterMaxCombo.SelectionChanged += (_, _) =>
+        {
+            if (_ready && EncounterMaxCombo.SelectedValue is int max) _settings.EncounterLogMax = max;
+        };
+    }
+
+    private void OnOpenHistory(object sender, RoutedEventArgs e) => App.Current.ShowHistory();
+
+    private void OnOpenMyQuotes(object sender, RoutedEventArgs e) => App.Current.ShowMyQuotes();
+
+    private void OnOpenPickFile(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var path = PickService.Instance.FilePath;
+            if (!File.Exists(path)) PickService.Instance.Load(); // 目录不存在时确保词库文件夹已建好
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = "explorer.exe",
+                Arguments = File.Exists(path) ? $"/select,\"{path}\"" : $"\"{Path.GetDirectoryName(path)}\"",
+                UseShellExecute = true
+            });
+        }
+        catch { }
     }
 
     // ———————— 外观 ————————
@@ -654,15 +762,20 @@ public partial class SettingsWindow : Window
         };
         if (dialog.ShowDialog(this) != true) return;
         var go = MessageBox.Show(
-            "导入将覆盖当前设置、收藏及同名词库文件，并自动重启程序。\n\n确定继续？",
+            "导入将覆盖当前设置、收藏及同名词库文件，并自动重启程序。\n\n" +
+            "· 导入前会把当前数据自动备份到数据目录的「导入备份-时间」文件夹\n" +
+            "· 「我的拾句」不会被覆盖，只补进本机没有的句子\n\n确定继续？",
             "拾句 · 导入配置", MessageBoxButton.OKCancel, MessageBoxImage.Question);
         if (go != MessageBoxResult.OK) return;
         try
         {
             var summary = ConfigPackService.ImportSettings(dialog.FileName);
-            Log.Info($"config: 导入完成 settings={summary.Settings} favorites={summary.Favorites} banks={summary.Banks} dict={summary.Dictionaries}");
+            Log.Info($"config: 导入完成 settings={summary.Settings} favorites={summary.Favorites} banks={summary.Banks} dict={summary.Dictionaries} picks={summary.PicksMerged}");
+            var picksNote = summary.PicksMerged > 0 ? $"，「我的拾句」补进 {summary.PicksMerged} 句" : "";
             MessageBox.Show(
-                $"导入完成：设置 {summary.Settings} 项、收藏 {summary.Favorites} 份、词库 {summary.Banks} 个、词典 {summary.Dictionaries} 个。\n\n程序即将重启生效。",
+                $"导入完成：设置 {summary.Settings} 项、收藏 {summary.Favorites} 份、词库 {summary.Banks} 个、词典 {summary.Dictionaries} 个{picksNote}。\n\n" +
+                (summary.BackupDir != null ? $"导入前的数据已备份到：\n{summary.BackupDir}\n\n" : "") +
+                "程序即将重启生效。",
                 "拾句", MessageBoxButton.OK, MessageBoxImage.Information);
             App.Current.RestartApp();
         }

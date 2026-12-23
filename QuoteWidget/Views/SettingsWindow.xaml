@@ -206,10 +206,12 @@
                     <StackPanel Margin="4">
                         <Grid>
                             <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="86"/>
+                                <ColumnDefinition Width="110"/>
                                 <ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
                             <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
                                 <RowDefinition Height="Auto"/>
                                 <RowDefinition Height="Auto"/>
                                 <RowDefinition Height="Auto"/>
@@ -231,9 +233,74 @@
                             <TextBox Grid.Row="3" Grid.Column="1" x:Name="HotkeyPauseBox" Width="150"
                                      HorizontalAlignment="Left" Margin="0,5" FontSize="12" Cursor="Hand"
                                      PreviewKeyDown="HotkeyBox_PreviewKeyDown" ToolTip="点击后直接按下组合键"/>
+                            <TextBlock Grid.Row="4" Grid.Column="0" Text="朗读 / 停止朗读" Style="{StaticResource RowLabel}"/>
+                            <TextBox Grid.Row="4" Grid.Column="1" x:Name="HotkeySpeechBox" Width="150"
+                                     HorizontalAlignment="Left" Margin="0,5" FontSize="12" Cursor="Hand"
+                                     PreviewKeyDown="HotkeyBox_PreviewKeyDown" ToolTip="点击后直接按下组合键"/>
+                            <TextBlock Grid.Row="5" Grid.Column="0" Text="拾取剪贴板" Style="{StaticResource RowLabel}"/>
+                            <TextBox Grid.Row="5" Grid.Column="1" x:Name="HotkeyPickBox" Width="150"
+                                     HorizontalAlignment="Left" Margin="0,5" FontSize="12" Cursor="Hand"
+                                     PreviewKeyDown="HotkeyBox_PreviewKeyDown"
+                                     ToolTip="把刚复制的文字收进「我的拾句」词库"/>
                         </Grid>
-                        <TextBlock Text="点击输入框后直接按组合键即可录入；按 Esc / 退格清除（停用）。若与其他软件冲突会注册失败，可在日志中查看。"
+                        <TextBlock Text="点击输入框后直接按组合键即可录入；按 Esc / 退格清除（停用）。若与其他软件冲突，会自动改用备用组合并写回这里（可在日志中查看）。"
                                    FontSize="11" Foreground="#8A8A93" TextWrapping="Wrap" Margin="0,4,0,2"/>
+                    </StackPanel>
+                </GroupBox>
+
+                <GroupBox Header="语音朗读（Windows 内置语音）" Margin="0,0,0,12" Padding="6">
+                    <StackPanel Margin="4">
+                        <CheckBox x:Name="SpeechEnabledCheck" Content="启用朗读（挂件悬停按钮 / 右键菜单 / 托盘 / 快捷键）"
+                                  Style="{StaticResource RowCheck}" IsChecked="{Binding SpeechEnabled}"/>
+                        <DockPanel x:Name="SpeechVoiceRow" Margin="0,0,0,4">
+                            <TextBlock DockPanel.Dock="Left" Text="语音" Style="{StaticResource RowLabel}" Width="86"/>
+                            <ComboBox x:Name="SpeechVoiceCombo" Width="270" HorizontalAlignment="Left" FontSize="12"
+                                      SelectionChanged="OnSpeechVoiceChanged"
+                                      ToolTip="“自动”按句子语言选择：中文句用中文语音，其余用系统默认语音"/>
+                        </DockPanel>
+                        <DockPanel x:Name="SpeechRateRow" Margin="0,0,0,4">
+                            <TextBlock DockPanel.Dock="Left" Text="语速" Style="{StaticResource RowLabel}" Width="86"/>
+                            <Slider x:Name="SpeechRateSlider" Minimum="-10" Maximum="10" TickFrequency="1"
+                                    Width="200" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                    ValueChanged="OnSpeechSliderChanged"/>
+                            <TextBlock x:Name="SpeechRateText" Text="正常" Style="{StaticResource ValueLabel}" Width="70"/>
+                        </DockPanel>
+                        <DockPanel x:Name="SpeechVolumeRow" Margin="0,0,0,4">
+                            <TextBlock DockPanel.Dock="Left" Text="音量" Style="{StaticResource RowLabel}" Width="86"/>
+                            <Slider x:Name="SpeechVolumeSlider" Minimum="0" Maximum="100" TickFrequency="5"
+                                    Width="200" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                    ValueChanged="OnSpeechSliderChanged"/>
+                            <TextBlock x:Name="SpeechVolumeText" Text="100" Style="{StaticResource ValueLabel}" Width="70"/>
+                        </DockPanel>
+                        <CheckBox Content="换句后自动朗读当前句（勿扰时段、挂件隐藏时不朗读）"
+                                  Style="{StaticResource RowCheck}" IsChecked="{Binding SpeechAutoRead}"/>
+                        <StackPanel x:Name="SpeechButtonsRow" Orientation="Horizontal" Margin="0,4,0,4">
+                            <Button Content="试听" Style="{StaticResource DialogButton}" Margin="0" Click="OnSpeechPreview" Cursor="Hand"
+                                    ToolTip="用当前语音、语速、音量读一段示例"/>
+                            <Button Content="停止" Style="{StaticResource DialogButton}" Click="OnSpeechStop" Cursor="Hand"/>
+                        </StackPanel>
+                    </StackPanel>
+                </GroupBox>
+
+                <GroupBox Header="遇见历史与拾取" Margin="0,0,0,12" Padding="6">
+                    <StackPanel Margin="4">
+                        <CheckBox x:Name="EncounterEnabledCheck" Content="记录遇见过的每一句（含一言在线句），可在「最近遇见」里按关键词找回"
+                                  Style="{StaticResource RowCheck}" IsChecked="{Binding EncounterLogEnabled}"/>
+                        <DockPanel x:Name="EncounterMaxRow" Margin="0,0,0,4">
+                            <TextBlock DockPanel.Dock="Left" Text="保留条数" Style="{StaticResource RowLabel}" Width="86"/>
+                            <ComboBox x:Name="EncounterMaxCombo" Width="110" HorizontalAlignment="Left" FontSize="12"/>
+                            <TextBlock DockPanel.Dock="Right" Text="超出后覆盖最旧的记录" FontSize="11"
+                                       Foreground="#8A8A93" VerticalAlignment="Center" Margin="10,0,0,0"/>
+                        </DockPanel>
+                        <CheckBox x:Name="PickShowCheck" Content="拾取后立即在挂件上显示这句话"
+                                  Style="{StaticResource RowCheck}" IsChecked="{Binding PickShowImmediately}"/>
+                        <TextBlock x:Name="PickHintText" FontSize="11" Foreground="#8A8A93" TextWrapping="Wrap" Margin="0,2,0,4"
+                                   Text="拾取：在任意应用里复制一句话，按「拾取剪贴板」快捷键即可收进「我的拾句」词库（出处自动取自当前窗口标题）；也可以把文字直接拖到挂件上。"/>
+                        <StackPanel x:Name="PickButtonsRow" Orientation="Horizontal" Margin="0,4,0,4">
+                            <Button Content="最近遇见…" Style="{StaticResource DialogButton}" Margin="0" Click="OnOpenHistory" Cursor="Hand"/>
+                            <Button Content="我的拾句…" Style="{StaticResource DialogButton}" Click="OnOpenMyQuotes" Cursor="Hand"/>
+                            <Button Content="打开拾句文件位置" Style="{StaticResource DialogButton}" Click="OnOpenPickFile" Cursor="Hand"/>
+                        </StackPanel>
                     </StackPanel>
                 </GroupBox>
 

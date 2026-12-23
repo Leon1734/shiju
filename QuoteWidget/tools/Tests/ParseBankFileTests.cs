@@ -89,6 +89,38 @@ public class ParseBankFileTests : IDisposable
     }
 
     [Fact]
+    public void 缩进行_以井号开头也并入上一句()
+    {
+        var quotes = Parse("1. 正文\n   # 缩进注释不算标题\n");
+        var q = Assert.Single(quotes);
+        Assert.Equal("正文\n# 缩进注释不算标题", q.Text);
+    }
+
+    [Fact]
+    public void 缩进行_以三横线开头也并入上一句()
+    {
+        var quotes = Parse("1. 正文\n   --- 分隔样式的内容行\n");
+        var q = Assert.Single(quotes);
+        Assert.Equal("正文\n--- 分隔样式的内容行", q.Text);
+    }
+
+    [Fact]
+    public void 非缩进标题仍忽略_制表符缩进的井号行并入()
+    {
+        var quotes = Parse("# 标题\n正文一句\n\t# 制表符缩进的井号行\n");
+        var q = Assert.Single(quotes);
+        Assert.Equal("正文一句\n# 制表符缩进的井号行", q.Text);
+    }
+
+    [Fact]
+    public void 体检_缩进井号续行不报缺译文()
+    {
+        var path = Path.Combine(_tempDir, "analyze.md");
+        File.WriteAllText(path, "1. 正文\n   # 缩进注释\n");
+        Assert.Empty(QuoteRepository.AnalyzeBankFile(path));
+    }
+
+    [Fact]
     public void 无出处句子_Source为空()
     {
         var quotes = Parse("只是一句话");

@@ -41,6 +41,7 @@ public partial class HistoryWindow : Window
             var today = DateTime.Today;
             if (at.Date == today) return $"今天 {at:HH:mm}";
             if (at.Date == today.AddDays(-1)) return $"昨天 {at:HH:mm}";
+            if (at.Year != today.Year) return $"{at:yyyy-MM-dd HH:mm}"; // 跨年记录带年份，避免歧义
             return $"{at.Month}月{at.Day}日 {at:HH:mm}";
         }
     }

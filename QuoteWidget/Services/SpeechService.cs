@@ -27,7 +27,10 @@ public sealed class SpeechService : IDisposable
     private static readonly TimeSpan MaxSpeakDuration = TimeSpan.FromMinutes(5); // 单次朗读安全阀
 
     private readonly object _lock = new();
-    private dynamic? _voice;   // SAPI.SpVoice COM 对象（按需创建）
+    private dynamic? _voice;        // SAPI.SpVoice COM 对象（按需创建）
+    private dynamic? _voiceTokens;  // _voice.GetVoices() 的 COM 集合（创建时缓存，避免每次 Speak 重复枚举）
+    private dynamic? _defaultVoiceToken; // 系统默认语音令牌（创建时缓存，用于清掉上次的语音选择残留）
+    private List<SpeechVoice>? _voicesCache; // GetVoices() 结果缓存（首次枚举后不再重复枚举）
     private DispatcherTimer? _timer;
     private bool _available;
     private bool _speaking;
@@ -56,17 +59,24 @@ public sealed class SpeechService : IDisposable
     /// <summary>朗读开始(true)/结束(false)时触发（UI 线程）。</summary>
     public event Action<bool>? StateChanged;
 
-    /// <summary>已安装语音列表；SAPI 不可用或出错时返回空列表，绝不抛异常。</summary>
+    /// <summary>已安装语音列表；SAPI 不可用或出错时返回空列表，绝不抛异常。首次枚举后缓存，不再重复枚举。</summary>
     public List<SpeechVoice> GetVoices()
     {
-        var list = new List<SpeechVoice>();
         lock (_lock)
         {
+            if (_voicesCache != null) return new List<SpeechVoice>(_voicesCache); // 返回副本，防外部改动缓存
+
+            var list = new List<SpeechVoice>();
             try
             {
                 dynamic? v = Voice;
-                if (v == null) return list;
-                dynamic tokens = v.GetVoices();
+                object? tokensObj = _voiceTokens; // 经 object 检查空（dynamic 的 ==/!= 不参与可空流分析）
+                if (v is null || tokensObj is null)
+                {
+                    _voicesCache = list; // COM 不可用：缓存空表
+                    return list;
+                }
+                dynamic tokens = tokensObj;
                 int count = (int)tokens.Count;
                 for (int i = 0; i < count; i++)
                 {
@@ -86,8 +96,9 @@ public sealed class SpeechService : IDisposable
             {
                 MarkUnavailable("枚举语音失败：" + ex.Message);
             }
+            _voicesCache = list; // 出错也缓存（可用性不会恢复），避免反复触发失败枚举
+            return new List<SpeechVoice>(list);
         }
-        return list;
     }
 
     /// <summary>
@@ -113,17 +124,20 @@ public sealed class SpeechService : IDisposable
                 v.Volume = Math.Clamp(volume, 0, 100);
                 v.Rate = Math.Clamp(rate, -10, 10);
 
-                // 选语音：显式 voiceId 优先；否则按文本语言自动选；都没有则保持系统默认
+                // 选语音：显式 voiceId 优先；否则按文本语言自动选；都没有则恢复系统默认
+                // （v.Voice 设过一次就留在 COM 对象上，不显式恢复会让英文朗读沿用上次的中文语音）
                 string wantId = voiceId != "" ? voiceId : PickAutoVoiceId(norm, GetVoices());
-                if (wantId != "")
-                {
-                    dynamic? token = FindVoiceToken(v.GetVoices(), wantId);
-                    if (token != null) v.Voice = token;
-                }
+                dynamic? token = wantId != "" ? FindVoiceToken(_voiceTokens, wantId) : null;
+                if (token != null)
+                    v.Voice = token;
+                else
+                    RestoreDefaultVoice(v);
 
                 _paused = false;
                 _speakStart = DateTime.Now;
-                v.Speak(norm, 1); // 1 = SVSFlagsAsync
+                // 17 = SVSFlagsAsync(1) | SVSFIsNotXML(16)：SAPI 默认把文本当 XML 解析，
+                // 句子里的 <、& 会被吞掉或读错，拾取来的网页文字尤其容易踩到
+                v.Speak(norm, 17);
                 _speaking = true;
                 StartTimer();
                 StateChanged?.Invoke(true);
@@ -155,7 +169,7 @@ public sealed class SpeechService : IDisposable
         }
     }
 
-    /// <summary>继续朗读。</summary>
+    /// <summary>继续朗读（同时重置安全阀计时起点：主动暂停的时间不计入单次朗读上限）。</summary>
     public void Resume()
     {
         lock (_lock)
@@ -164,6 +178,7 @@ public sealed class SpeechService : IDisposable
             try
             {
                 _voice?.Resume();
+                _speakStart = DateTime.Now; // 重置 5 分钟安全阀的计时起点
                 _paused = false;
             }
             catch (Exception ex)
@@ -192,6 +207,9 @@ public sealed class SpeechService : IDisposable
                 try { Marshal.ReleaseComObject(_voice); } catch { }
                 _voice = null;
             }
+            _voiceTokens = null;
+            _defaultVoiceToken = null;
+            _voicesCache = null;
             _timer?.Stop();
             _timer = null;
             _available = false; // 单例释放后不再重建，所有操作变为空操作
@@ -225,7 +243,7 @@ public sealed class SpeechService : IDisposable
             StateChanged?.Invoke(false);
     }
 
-    /// <summary>SAPI.SpVoice COM 对象，第一次用到才创建；创建失败或本机无语音 → 不可用。</summary>
+    /// <summary>SAPI.SpVoice COM 对象，第一次用到才创建；创建失败或本机无语音 → 不可用。创建时缓存语音令牌集合与默认语音令牌。</summary>
     private dynamic? Voice
     {
         get
@@ -241,12 +259,15 @@ public sealed class SpeechService : IDisposable
                     MarkUnavailable("创建 SAPI.SpVoice 失败");
                     return null;
                 }
-                if ((int)v.GetVoices().Count == 0)
+                dynamic tokens = v.GetVoices();
+                if ((int)tokens.Count == 0)
                 {
                     MarkUnavailable("本机未安装任何语音");
                     return null;
                 }
                 _voice = v;
+                _voiceTokens = tokens; // 只在这里枚举一次，之后 GetVoices()/FindVoiceToken 都用缓存
+                try { _defaultVoiceToken = v.Voice; } catch { _defaultVoiceToken = null; } // W2: 缓存默认语音令牌
             }
             catch (Exception ex)
             {
@@ -264,20 +285,38 @@ public sealed class SpeechService : IDisposable
         _available = false;
     }
 
-    /// <summary>在语音令牌集合里找 Id 相同的令牌；找不到返回 null（保持系统默认语音）。</summary>
-    private static dynamic? FindVoiceToken(dynamic tokens, string voiceId)
+    /// <summary>在语音令牌集合里找 Id 相同的令牌；找不到返回 null（由调用方恢复默认语音）。</summary>
+    private static dynamic? FindVoiceToken(dynamic? tokens, string voiceId)
     {
+        object? tokensObj = tokens;
+        if (tokensObj is null) return null;
+        dynamic list = tokensObj;
         try
         {
-            int count = (int)tokens.Count;
+            int count = (int)list.Count;
             for (int i = 0; i < count; i++)
             {
-                dynamic token = tokens.Item(i);
+                dynamic token = list.Item(i);
                 if ((string)token.Id == voiceId) return token;
             }
         }
         catch { }
         return null;
+    }
+
+    /// <summary>把 COM 对象的 Voice 恢复为创建时缓存的系统默认语音，清掉上一次朗读设置的残留；失败只记日志。</summary>
+    private void RestoreDefaultVoice(dynamic v)
+    {
+        object? defaultToken = _defaultVoiceToken;
+        if (defaultToken is null) return;
+        try
+        {
+            v.Voice = defaultToken;
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("speech: 恢复默认语音失败：" + ex.Message);
+        }
     }
 
     private void StartTimer()

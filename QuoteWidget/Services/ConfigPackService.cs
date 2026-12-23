@@ -10,7 +10,8 @@ namespace QuoteWidget.Services;
 /// </summary>
 public static class ConfigPackService
 {
-    public sealed record ImportSummary(int Settings, int Favorites, int Banks, int Dictionaries);
+    public sealed record ImportSummary(int Settings, int Favorites, int Banks, int Dictionaries,
+        int PicksMerged = 0, string? BackupDir = null);
 
     /// <summary>导出完整配置包。</summary>
     public static string ExportSettings(string targetZip)
@@ -34,10 +35,14 @@ public static class ConfigPackService
         return targetZip;
     }
 
-    /// <summary>导入配置包（覆盖同名文件，不改动包外的其他词库）。</summary>
+    /// <summary>
+    /// 导入配置包：同名文件覆盖；导入前先把当前数据原样备份到 数据目录\导入备份-时间戳\（出问题可手动找回）。
+    /// 例外：「我的拾句」是用户随手收集的私有内容，按"合并"处理（只补进本机没有的句子），不覆盖。
+    /// </summary>
     public static ImportSummary ImportSettings(string zipPath)
     {
-        int settings = 0, favorites = 0, banks = 0, dicts = 0;
+        int settings = 0, favorites = 0, banks = 0, dicts = 0, picks = 0;
+        string? backupDir = BackupCurrentData();
         using var zip = ZipFile.OpenRead(zipPath);
         foreach (var entry in zip.Entries)
         {
@@ -57,6 +62,11 @@ public static class ConfigPackService
             else if (name.StartsWith("词库" + Path.DirectorySeparatorChar))
             {
                 Directory.CreateDirectory(QuoteRepository.BankDir);
+                if (entry.Name.Equals(PickService.BankFileName, StringComparison.OrdinalIgnoreCase))
+                {
+                    picks += MergePicks(entry);
+                    continue;
+                }
                 entry.ExtractToFile(Path.Combine(QuoteRepository.BankDir, entry.Name), true);
                 banks++;
             }
@@ -67,10 +77,53 @@ public static class ConfigPackService
                 dicts++;
             }
         }
-        return new ImportSummary(settings, favorites, banks, dicts);
+        return new ImportSummary(settings, favorites, banks, dicts, picks, backupDir);
     }
 
-    /// <summary>只导出词库（分享给朋友用），附一份放置说明。</summary>
+    /// <summary>把包里的「我的拾句」合并进本机文件：只追加本机没有的句子，返回追加条数。</summary>
+    private static int MergePicks(ZipArchiveEntry entry)
+    {
+        string temp = Path.Combine(Path.GetTempPath(), "shiju-picks-" + Guid.NewGuid().ToString("N") + ".md");
+        try
+        {
+            entry.ExtractToFile(temp, true);
+            int added = 0;
+            foreach (var quote in QuoteRepository.ParseBankFile(temp, PickService.Category))
+                if (PickService.Instance.Add(quote.Text, quote.Source, out _)) added++;
+            return added;
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("config: 合并「我的拾句」失败 :: " + ex.Message);
+            return 0;
+        }
+        finally
+        {
+            try { File.Delete(temp); } catch { }
+        }
+    }
+
+    /// <summary>导入前备份当前数据（设置 / 收藏 / 词库）；失败则中止导入，绝不无备份地覆盖。</summary>
+    private static string BackupCurrentData()
+    {
+        var dir = Path.Combine(SettingsStore.DataDir, "导入备份-" + DateTime.Now.ToString("yyyyMMdd-HHmmss"));
+        Directory.CreateDirectory(dir);
+        foreach (var name in new[] { "settings.json", "favorites.json" })
+        {
+            var source = Path.Combine(SettingsStore.DataDir, name);
+            if (File.Exists(source)) File.Copy(source, Path.Combine(dir, name));
+        }
+        if (Directory.Exists(QuoteRepository.BankDir))
+        {
+            var bankTarget = Path.Combine(dir, "词库");
+            Directory.CreateDirectory(bankTarget);
+            foreach (var file in Directory.EnumerateFiles(QuoteRepository.BankDir))
+                File.Copy(file, Path.Combine(bankTarget, Path.GetFileName(file)));
+        }
+        return dir;
+    }
+
+    /// <summary>只导出词库（分享给朋友用），附一份放置说明；「我的拾句」是私人内容，不随分享包导出。</summary>
     public static int ExportBankPack(string targetZip)
     {
         using var zip = ZipFile.Open(targetZip, ZipArchiveMode.Create);
@@ -78,8 +131,10 @@ public static class ConfigPackService
         foreach (var file in EnumerateDir(QuoteRepository.BankDir, "*.md")
                      .Concat(EnumerateDir(QuoteRepository.BankDir, "*.txt")))
         {
-            if (Path.GetFileName(file).StartsWith("README", StringComparison.OrdinalIgnoreCase)) continue;
-            AddFile(zip, file, Path.GetFileName(file));
+            var fileName = Path.GetFileName(file);
+            if (fileName.StartsWith("README", StringComparison.OrdinalIgnoreCase)) continue;
+            if (fileName.Equals(PickService.BankFileName, StringComparison.OrdinalIgnoreCase)) continue;
+            AddFile(zip, file, fileName);
             count++;
         }
 

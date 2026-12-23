@@ -38,7 +38,7 @@ public sealed class EncounterLog : IDisposable
     private bool _dirty;                       // 有未落盘的改动
     private Timer? _timer;                     // 一次性防抖计时器
 
-    /// <summary>供测试注入路径与固定上限。maxEntries &lt;= 0 表示不限制（单例模式下跟随设置）。</summary>
+    /// <summary>供测试注入路径与固定上限。maxEntries &gt; 0 = 固定上限；&lt;= 0 = 跟随设置（AppServices.Settings.EncounterLogMax）实时读取。</summary>
     public EncounterLog(string filePath, int maxEntries = 0)
     {
         _filePath = filePath;

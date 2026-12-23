@@ -20,16 +20,16 @@
             <TextBlock x:Name="StatusText" FontSize="12" Foreground="#666" TextWrapping="Wrap"/>
         </Border>
 
-        <!-- 底部按钮行 -->
+        <!-- 底部按钮行（WrapPanel：窗口窄时换行而不是被裁掉） -->
         <Border DockPanel.Dock="Bottom" Padding="0,10,0,0">
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                <Button Content="新增" Style="{StaticResource DialogButton}" Click="OnAddClick"/>
+            <WrapPanel HorizontalAlignment="Right">
+                <Button Content="新增" Style="{StaticResource DialogButton}" Margin="0" Click="OnAddClick"/>
                 <Button Content="编辑" Style="{StaticResource DialogButton}" Click="OnEditClick"/>
                 <Button Content="删除" Style="{StaticResource DialogButton}" Click="OnDeleteClick"/>
                 <Button Content="显示到挂件" Style="{StaticResource DialogButton}" Click="OnShowClick"/>
                 <Button Content="收藏" Style="{StaticResource DialogButton}" Click="OnFavoriteClick"/>
                 <Button Content="打开文件位置" Style="{StaticResource DialogButton}" Click="OnOpenFileLocationClick"/>
-            </StackPanel>
+            </WrapPanel>
         </Border>
 
         <!-- 编辑面板（列表下方，默认收起） -->
@@ -73,6 +73,7 @@
 
         <!-- 列表 -->
         <ListView x:Name="List" BorderThickness="0" Background="Transparent"
+                  ItemContainerStyle="{StaticResource QuoteListViewItem}"
                   HorizontalContentAlignment="Stretch"
                   MouseDoubleClick="OnListDoubleClick" SizeChanged="OnListSizeChanged">
             <ListView.View>

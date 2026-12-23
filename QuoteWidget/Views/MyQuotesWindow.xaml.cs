@@ -21,11 +21,15 @@ public partial class MyQuotesWindow : Window
     /// <summary>编辑面板当前正在改哪一句的原文；null = 新增模式。</summary>
     private string? _editingText;
 
+    /// <summary>「我的拾句」内存缓存：只在窗口 Loaded 与 PickService.Changed 时重读磁盘，搜索过滤走内存。</summary>
+    private List<Quote> _allQuotes = new();
+
     public MyQuotesWindow()
     {
         InitializeComponent();
-        PickService.Instance.Changed += RefreshList; // 外部拾取后保持同步
-        RefreshList();
+        PickService.Instance.Changed += OnPickServiceChanged; // 外部拾取/增删改后重新读盘
+        Loaded += (_, _) => ReloadFromDisk();
+        RefreshList(); // Loaded 前先按空缓存渲染一次界面
     }
 
     private string SearchKey => (SearchBox.Text ?? "").Trim();
@@ -39,9 +43,18 @@ public partial class MyQuotesWindow : Window
                            || q.Source.Contains(key, StringComparison.OrdinalIgnoreCase)).ToList();
     }
 
+    /// <summary>重新读盘并刷新（仅 Loaded / PickService.Changed 时调用，搜索逐键不读盘）。</summary>
+    private void ReloadFromDisk()
+    {
+        _allQuotes = PickService.Instance.Load();
+        RefreshList();
+    }
+
+    private void OnPickServiceChanged() => ReloadFromDisk();
+
     private void RefreshList()
     {
-        var all = PickService.Instance.Load();
+        var all = _allQuotes;
         var items = Filtered(all);
         List.ItemsSource = items;
         CountText.Text = SearchKey.Length == 0
@@ -58,7 +71,7 @@ public partial class MyQuotesWindow : Window
 
     // ———————— 搜索 ————————
 
-    private void OnSearchTextChanged(object sender, TextChangedEventArgs e) => RefreshList();
+    private void OnSearchTextChanged(object sender, TextChangedEventArgs e) => RefreshList(); // 纯内存过滤
 
     // ———————— 增删改 ————————
 
@@ -127,6 +140,9 @@ public partial class MyQuotesWindow : Window
             StatusText.Text = "请先在列表里选中一句。";
             return;
         }
+        var result = MessageBox.Show(this, "确定删除这句拾句？此操作不可恢复。", "拾句",
+            MessageBoxButton.OKCancel, MessageBoxImage.Warning);
+        if (result != MessageBoxResult.OK) return;
         StatusText.Text = PickService.Instance.Remove(quote.Text, out var error) ? "已删除。" : error;
     }
 
@@ -156,6 +172,7 @@ public partial class MyQuotesWindow : Window
 
     private void OnListDoubleClick(object sender, MouseButtonEventArgs e)
     {
+        if (e.OriginalSource is GridViewColumnHeader) return; // 双击列头不算选行（与 HistoryWindow 一致）
         if (List.SelectedItem is Quote quote)
             QuoteRequested?.Invoke(quote);
     }
