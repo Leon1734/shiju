@@ -219,21 +219,30 @@ public partial class WidgetWindow
 
     // ———————— 自检 ————————
 
-    /// <summary>自检用：把悬停控制条临时设为可见，渲染挂件内容为 PNG（透明底），然后还原。</summary>
-    internal async Task<byte[]?> CaptureForSelfTestAsync()
+    /// <summary>自检用：把悬停控制条临时设为可见，渲染挂件内容为 PNG（透明底），然后还原。
+    /// 同时带回截图那一刻控制条的状态（透明度、尺寸、首个按钮的文字颜色），供排查"悬停按钮看不见"类问题——
+    /// 必须在这里取，返回时透明度已经还原成 0。</summary>
+    internal async Task<(byte[]? Png, string Detail)> CaptureForSelfTestAsync()
     {
         double savedOpacity = ControlBar.Opacity;
         bool savedHitTest = ControlBar.IsHitTestVisible;
+        var savedTip = OnboardingTip.Visibility;
         try
         {
             ControlBar.BeginAnimation(OpacityProperty, null);
             ControlBar.Opacity = 1;
             ControlBar.IsHitTestVisible = false;
+            // 首次运行时欢迎提示盖在控制条中间几个按钮上面，截图看不到它们
+            OnboardingTip.Visibility = Visibility.Collapsed;
             await Task.Delay(250); // 让控制条真正走一帧渲染
-            return SelfTest.RenderToPng(Root, null);
+            var first = ControlBar.Children.OfType<System.Windows.Controls.Button>().FirstOrDefault();
+            string color = first?.Foreground is System.Windows.Media.SolidColorBrush brush ? brush.Color.ToString() : "?";
+            string detail = $"控制条 opacity={ControlBar.Opacity} 尺寸={ControlBar.ActualWidth:0}x{ControlBar.ActualHeight:0} 首按钮前景={color} 可见={first?.Visibility}";
+            return (SelfTest.RenderToPng(Root, null), detail);
         }
         finally
         {
+            OnboardingTip.Visibility = savedTip;
             ControlBar.Opacity = savedOpacity;
             ControlBar.IsHitTestVisible = savedHitTest;
         }

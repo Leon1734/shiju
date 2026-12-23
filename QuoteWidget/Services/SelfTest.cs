@@ -48,18 +48,10 @@ public static class SelfTest
         try
         {
             var widget = App.Current.Widget;
-            var png = widget == null ? null : await widget.CaptureForSelfTestAsync();
-            if (png != null) File.WriteAllBytes(Path.Combine(outputDir, "widget.png"), png);
-            string detail = "挂件不可用";
-            if (widget != null)
-            {
-                // 控制条的渲染状态：透明度、尺寸、首个按钮的文字颜色（排查"悬停按钮看不见"类问题）
-                var bar = (FrameworkElement)widget.FindName("ControlBar");
-                var first = ((Panel)bar).Children.OfType<Button>().FirstOrDefault();
-                string color = first?.Foreground is SolidColorBrush brush ? brush.Color.ToString() : "?";
-                detail = $"控制条 opacity={bar.Opacity} 尺寸={bar.ActualWidth:0}x{bar.ActualHeight:0} 首按钮前景={color} 可见={first?.Visibility}";
-            }
-            Report(png != null, "window:widget", detail);
+            // 控制条状态由截图函数在截图那一刻取样带回（它返回时透明度已还原）
+            var captured = widget == null ? default : await widget.CaptureForSelfTestAsync();
+            if (captured.Png != null) File.WriteAllBytes(Path.Combine(outputDir, "widget.png"), captured.Png);
+            Report(captured.Png != null, "window:widget", widget == null ? "挂件不可用" : captured.Detail);
         }
         catch (Exception ex)
         {
@@ -234,17 +226,26 @@ public static class SelfTest
         if (width <= 0 || height <= 0)
             throw new InvalidOperationException("元素尺寸为 0，尚未完成布局");
 
-        var bitmap = new RenderTargetBitmap(width * 2, height * 2, 192, 192, PixelFormats.Pbgra32);
+        // Render(visual) 会把元素相对父级的布局偏移一起画进去（如窗口根节点的 Margin），
+        // 直接按元素尺寸出图会整体右移下移、右/下两侧被裁掉同样的宽度。所以先按偏移留白，画完再裁回来。
+        var offset = VisualTreeHelper.GetOffset(element);
+        int padX = (int)Math.Ceiling(Math.Max(0, offset.X));
+        int padY = (int)Math.Ceiling(Math.Max(0, offset.Y));
+        const int scale = 2;
+        var bitmap = new RenderTargetBitmap((width + padX) * scale, (height + padY) * scale, 96 * scale, 96 * scale, PixelFormats.Pbgra32);
         if (background != null)
         {
             var backdrop = new DrawingVisual();
             using (var dc = backdrop.RenderOpen())
-                dc.DrawRectangle(background, null, new Rect(0, 0, width, height));
+                dc.DrawRectangle(background, null, new Rect(padX, padY, width, height));
             bitmap.Render(backdrop);
         }
         bitmap.Render(element);
+        BitmapSource frame = padX + padY == 0
+            ? bitmap
+            : new CroppedBitmap(bitmap, new Int32Rect(padX * scale, padY * scale, width * scale, height * scale));
         var encoder = new PngBitmapEncoder();
-        encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        encoder.Frames.Add(BitmapFrame.Create(frame));
         using var stream = new MemoryStream();
         encoder.Save(stream);
         return stream.ToArray();
