@@ -110,7 +110,6 @@ def push_replay():
     if base_local is None:
         print(f"本地 HEAD({local_head[:7]}) 无法对应远程 HEAD({remote_head[:7]})，需人工处理")
         sys.exit(1)
-    base_local = local_to_remote[remote_head]
     print(f"远程 {remote_head[:7]} == 本地 {base_local[:7]}，开始逐提交重放")
 
     commits = git("rev-list", "--reverse", "--topo-order", f"{base_local}..{local_head}").splitlines()
