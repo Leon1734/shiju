@@ -75,13 +75,98 @@ def write_map(remote_sha, local_sha):
         f.write(remote_sha + " " + local_sha + "\n")
 
 
-def main():
-    token = None
+def read_token():
     cred = subprocess.run(["git", "credential", "fill"], input="protocol=https\nhost=github.com\n\n",
                           capture_output=True, text=True, cwd=REPO_ROOT).stdout
     for line in cred.splitlines():
         if line.startswith("password="):
-            token = line[len("password="):]
+            return line[len("password="):]
+    return None
+
+
+def push_replay():
+    """逐个提交重放到远程，保留每条提交信息、作者与时间（用法: push_via_api.py --replay）。
+    按拓扑顺序把 base..HEAD 的每个本地提交重建成一条线性历史；合并提交以第一父提交为基准取 diff，
+    等价于把合进来的内容作为一条提交落下。中途失败可直接重跑：映射表记录了进度，会从断点继续。"""
+    token = read_token()
+    if not token:
+        print("no token"); sys.exit(1)
+
+    local_head = git("rev-parse", "HEAD")
+    remote_head = api("GET", f"/repos/{REPO}/git/ref/heads/{BRANCH}", token)["object"]["sha"]
+    if local_head == remote_head:
+        print("远程已是最新，无需推送")
+        return
+
+    # 远程 HEAD 对应哪个本地提交：先看映射表，再由待重放的提交集合推断
+    local_to_remote = {local: remote for remote, local in read_map().items()}
+    if remote_head not in local_to_remote and git("rev-parse", f"{local_head}^") == remote_head:
+        local_to_remote[git("rev-parse", f"{local_head}^")] = remote_head
+    # 若仍找不到，退回到 main() 的判定逻辑（远程 == 本地 HEAD 的父提交）
+    if remote_head not in local_to_remote:
+        for key, val in read_map().items():
+            if remote_head.startswith(key):
+                local_to_remote[val] = remote_head
+                break
+    if remote_head not in local_to_remote:
+        print(f"本地 HEAD({local_head[:7]}) 无法对应远程 HEAD({remote_head[:7]})，需人工处理")
+        sys.exit(1)
+    base_local = local_to_remote[remote_head]
+    print(f"远程 {remote_head[:7]} == 本地 {base_local[:7]}，开始逐提交重放")
+
+    commits = git("rev-list", "--reverse", "--topo-order", f"{base_local}..{local_head}").splitlines()
+    print(f"待重放 {len(commits)} 个提交")
+    remote_parent = remote_head
+    for index, commit_sha in enumerate(commits, 1):
+        parent_local = git("rev-parse", f"{commit_sha}^")
+        remote_of_parent = local_to_remote.get(parent_local)
+        if remote_of_parent is None:
+            print(f"  第 {index} 个提交 {commit_sha[:7]} 的父提交 {parent_local[:7]} 尚未重放，中止")
+            sys.exit(1)
+
+        message = git("log", "-1", "--pretty=%B", commit_sha)
+        author_name, author_email, author_date, committer_name, committer_email, committer_date = \
+            git("log", "-1", "--format=%an%x1f%ae%x1f%aI%x1f%cn%x1f%ce%x1f%cI", commit_sha).split("\x1f")
+
+        entries = []
+        changed = git("diff", "--no-renames", "--name-status", parent_local, commit_sha).splitlines()
+        for line in changed:
+            status, path = line.split("\t")[0], line.split("\t")[-1]
+            if status.startswith("D"):
+                entries.append({"path": path, "mode": "100644", "type": "blob", "sha": None})
+                continue
+            full = os.path.join(REPO_ROOT, path.replace("/", os.sep))
+            # 取该提交当时的文件内容（而不是工作区当前内容）
+            blob_data = subprocess.run(["git", "-C", REPO_ROOT, "show", f"{commit_sha}:{path}"],
+                                       capture_output=True, check=True).stdout
+            blob = api("POST", f"/repos/{REPO}/git/blobs", token,
+                       {"content": base64.b64encode(blob_data).decode("ascii"), "encoding": "base64"})
+            entries.append({"path": path, "mode": "100644", "type": "blob", "sha": blob["sha"]})
+
+        parent_commit = api("GET", f"/repos/{REPO}/git/commits/{remote_of_parent}", token)
+        tree = parent_commit["tree"]["sha"]
+        if entries:
+            tree = api("POST", f"/repos/{REPO}/git/trees", token,
+                       {"base_tree": tree, "tree": entries})["sha"]
+        remote_commit = api("POST", f"/repos/{REPO}/git/commits", token, {
+            "message": message,
+            "tree": tree,
+            "parents": [remote_of_parent],
+            "author": {"name": author_name, "email": author_email, "date": author_date},
+            "committer": {"name": committer_name, "email": committer_email, "date": committer_date},
+        })
+        api("PATCH", f"/repos/{REPO}/git/refs/heads/{BRANCH}", token,
+            {"sha": remote_commit["sha"], "force": False})
+        local_to_remote[commit_sha] = remote_commit["sha"]
+        write_map(remote_commit["sha"], commit_sha)
+        subject = message.splitlines()[0] if message else ""
+        print(f"  [{index}/{len(commits)}] {commit_sha[:7]} -> {remote_commit['sha'][:7]}  {len(changed)} 个文件  {subject[:60]}")
+
+    print(f"✅ 已逐提交重放 {len(commits)} 个提交，{BRANCH} -> {local_to_remote[local_head][:7]}")
+
+
+def main():
+    token = read_token()
     if not token:
         print("no token"); sys.exit(1)
 
@@ -110,7 +195,7 @@ def main():
             sys.exit(1)
 
     message = git("log", "-1", "--pretty=%B")
-    changed = git("diff", "--name-status", base_local, "HEAD").splitlines()
+    changed = git("diff", "--no-renames", "--name-status", base_local, "HEAD").splitlines()
     if not changed:
         print(f"内容已与远程一致（本地 {local_head[:7]} ≈ 远程 {remote_head[:7]}），记录映射")
         write_map(remote_head, local_head)
@@ -163,4 +248,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    push_replay() if "--replay" in sys.argv else main()
