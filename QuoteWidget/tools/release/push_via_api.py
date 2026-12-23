@@ -114,13 +114,11 @@ def push_replay():
 
     commits = git("rev-list", "--reverse", "--topo-order", f"{base_local}..{local_head}").splitlines()
     print(f"待重放 {len(commits)} 个提交")
-    remote_parent = remote_head
     for index, commit_sha in enumerate(commits, 1):
         parent_local = git("rev-parse", f"{commit_sha}^")
-        remote_of_parent = local_to_remote.get(parent_local)
-        if remote_of_parent is None:
-            print(f"  第 {index} 个提交 {commit_sha[:7]} 的父提交 {parent_local[:7]} 尚未重放，中止")
-            sys.exit(1)
+        # 像 cherry-pick 一样，把"这个提交相对其父提交的改动"落到当前远程 HEAD 之上：
+        # 功能分支上的提交父提交不是远程 HEAD，直接挂上去会被判定为非快进
+        remote_head = api("GET", f"/repos/{REPO}/git/ref/heads/{BRANCH}", token)["object"]["sha"]
 
         message = git("log", "-1", "--pretty=%B", commit_sha)
         author_name, author_email, author_date, committer_name, committer_email, committer_date = \
@@ -133,7 +131,6 @@ def push_replay():
             if status.startswith("D"):
                 entries.append({"path": path, "mode": "100644", "type": "blob", "sha": None})
                 continue
-            full = os.path.join(REPO_ROOT, path.replace("/", os.sep))
             # 取该提交当时的文件内容（而不是工作区当前内容）
             blob_data = subprocess.run(["git", "-C", REPO_ROOT, "show", f"{commit_sha}:{path}"],
                                        capture_output=True, check=True).stdout
@@ -141,15 +138,15 @@ def push_replay():
                        {"content": base64.b64encode(blob_data).decode("ascii"), "encoding": "base64"})
             entries.append({"path": path, "mode": "100644", "type": "blob", "sha": blob["sha"]})
 
-        parent_commit = api("GET", f"/repos/{REPO}/git/commits/{remote_of_parent}", token)
-        tree = parent_commit["tree"]["sha"]
+        head_commit = api("GET", f"/repos/{REPO}/git/commits/{remote_head}", token)
+        tree = head_commit["tree"]["sha"]
         if entries:
             tree = api("POST", f"/repos/{REPO}/git/trees", token,
                        {"base_tree": tree, "tree": entries})["sha"]
         remote_commit = api("POST", f"/repos/{REPO}/git/commits", token, {
             "message": message,
             "tree": tree,
-            "parents": [remote_of_parent],
+            "parents": [remote_head],
             "author": {"name": author_name, "email": author_email, "date": author_date},
             "committer": {"name": committer_name, "email": committer_email, "date": committer_date},
         })
@@ -160,7 +157,16 @@ def push_replay():
         subject = message.splitlines()[0] if message else ""
         print(f"  [{index}/{len(commits)}] {commit_sha[:7]} -> {remote_commit['sha'][:7]}  {len(changed)} 个文件  {subject[:60]}")
 
-    print(f"✅ 已逐提交重放 {len(commits)} 个提交，{BRANCH} -> {local_to_remote[local_head][:7]}")
+    final_remote = local_to_remote[local_head]
+    print(f"✅ 已逐提交重放 {len(commits)} 个提交，{BRANCH} -> {final_remote[:7]}")
+    # 一致性校验：远程最终树的 SHA 必须等于本地 HEAD 的树 SHA（树哈希覆盖全部路径与内容，相等即逐字节一致）
+    remote_tree = api("GET", f"/repos/{REPO}/git/commits/{final_remote}", token)["tree"]["sha"]
+    local_tree = git("rev-parse", "HEAD^{tree}")
+    if remote_tree == local_tree:
+        print(f"✅ 远程最终内容与本地 HEAD 完全一致（tree {local_tree[:7]}）")
+    else:
+        print(f"⚠️ 远程树 {remote_tree[:7]} ≠ 本地树 {local_tree[:7]}，请人工比对")
+    return final_remote
 
 
 def main():
