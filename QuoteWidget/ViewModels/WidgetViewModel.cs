@@ -3,6 +3,9 @@ using System.Runtime.CompilerServices;
 using QuoteWidget.Models;
 using QuoteWidget.Services;
 
+// 测试程序集需要注入在线取句替身（internal 构造函数）
+[assembly: InternalsVisibleTo("QuoteWidget.Tests")]
+
 namespace QuoteWidget.ViewModels;
 
 /// <summary>
@@ -97,9 +100,11 @@ public class WidgetViewModel : INotifyPropertyChanged
     }
 
     /// <summary>
-    /// 取一句新话（开启一言则先尝试在线，失败回退内置词库），
+    /// 取一句新话（开启一言则先取后台预取的在线句，失败回退内置词库），
     /// 写入浏览历史并返回；显示仍由窗口控制动画时序。
-    /// 在线获取最多等 500ms；会话内最近 50 句去重，开局避开上次最后一句。
+    /// 一言用后台预取：换句时等在途请求最多 500ms（热连接约 95ms 就到）；
+    /// 没有在途任务（启动首句）不等网络，让请求在后台完成握手、留给下次。
+    /// 会话内最近 50 句去重，开局避开上次最后一句。
     /// 节日彩蛋开启且当天是节日时，优先出节日祝福包的句子。
     /// </summary>
     public async Task<Quote?> FetchNewAsync()
@@ -131,9 +136,11 @@ public class WidgetViewModel : INotifyPropertyChanged
         Quote? online = null;
         if (AppServices.Settings.UseHitokoto)
         {
-            var fetchTask = AppServices.Hitokoto.FetchAsync();
-            var finished = await Task.WhenAny(fetchTask, Task.Delay(500));
-            if (finished == fetchTask) online = fetchTask.Result;
+            online = await TakePrefetchedAsync();
+        }
+        else
+        {
+            DiscardPrefetch(); // 关掉一言：忽略并清掉在途预取
         }
 
         Quote? quote = online;
@@ -174,7 +181,75 @@ public class WidgetViewModel : INotifyPropertyChanged
         }
         _position = _history.Count - 1;
         RaiseNavigation();
+
+        // 本句已选定：立刻在后台预取下一句在线句（超时的在途任务不算已消费，不重复发起）
+        if (AppServices.Settings.UseHitokoto && _prefetch == null)
+            StartPrefetch();
+
         return quote;
+    }
+
+    // —— 一言后台预取 ——
+    // 实测冷启动首个请求要 0.7~2s（TLS 握手），连接闲置约 1 分钟后复用又要重握手：
+    // 每次选定句子后就提前发起下一次请求，换句时多半已有热请求可等。
+
+    /// <summary>在途的预取请求；null = 没有在途任务。</summary>
+    private Task<Quote?>? _prefetch;
+
+    /// <summary>发起在线请求的委托（默认取一言服务，测试可经 internal 构造函数注入替身）。</summary>
+    private Func<Task<Quote?>> _fetchOnline = AppServices.Hitokoto.FetchAsync;
+
+    public WidgetViewModel() { }
+
+    /// <summary>测试注入用：替换在线取句委托。</summary>
+    internal WidgetViewModel(Func<Task<Quote?>> fetchOnline) => _fetchOnline = fetchOnline;
+
+    /// <summary>
+    /// 取用预取的在线句：有在途任务就最多等 500ms，超时不丢弃（留给下次接着等）；
+    /// 没有在途任务（启动首句）则只发起预取、本次不等网络，让握手在后台完成。
+    /// 任务完成即视为已消费（成功 / 返回 null / 失败都置空，选定句子后会再预取下一次），
+    /// 失败或取消按"没有在线句"处理，异常不外泄。
+    /// </summary>
+    private async Task<Quote?> TakePrefetchedAsync()
+    {
+        if (_prefetch == null)
+        {
+            StartPrefetch();
+            return null;
+        }
+
+        var pending = _prefetch;
+        if (!pending.IsCompleted)
+        {
+            var finished = await Task.WhenAny(pending, Task.Delay(500));
+            if (finished != pending) return null; // 超时：在途任务保留，下次继续等
+        }
+
+        _prefetch = null; // 已消费
+        return pending.Status == TaskStatus.RanToCompletion ? pending.Result : null;
+    }
+
+    /// <summary>在后台发起下一次在线请求，存进 _prefetch。</summary>
+    private void StartPrefetch()
+    {
+        var task = _fetchOnline();
+        ObserveErrors(task);
+        _prefetch = task;
+    }
+
+    /// <summary>丢弃在途预取（设置里关掉一言时），异常同样只观察不外泄。</summary>
+    private void DiscardPrefetch()
+    {
+        var task = _prefetch;
+        _prefetch = null;
+        if (task != null) ObserveErrors(task);
+    }
+
+    /// <summary>只观察任务异常，避免后台预取的失败变成未观察异常。</summary>
+    private static void ObserveErrors(Task task)
+    {
+        task.ContinueWith(t => _ = t.Exception, CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
     }
 
     private readonly List<string> _recentTexts = new();
