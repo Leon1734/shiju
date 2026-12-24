@@ -1,12 +1,15 @@
 ﻿# 拾句 · 轻量化测量脚本
-# 用法: powershell -File measure.ps1 [-ExeDir <目录>] [-Card] [-IdleSeconds 20] [-Runs 1] [-Label before]
+# 用法: powershell -File measure.ps1 [-ExeDir <目录>] [-Card] [-ProfileFrom <settings.json>] [-IdleSeconds 20] [-Runs 1] [-Label before]
 # 测量: 启动到"首句就绪"耗时（读日志埋点 startup:）、空闲 CPU、工作集/私有内存。
 # 用独立的临时数据目录（--data-dir），不触碰 %APPDATA%\QuoteWidget 的真实配置。
+# 默认用合成的空闲配置（全透明或 -Card 纯色卡片，关自动换句和一言）——测的是"纯空闲下限"；
+# -ProfileFrom 整份复制一份真实 settings.json 进临时目录——测的是用户实际配置下的表现（流光、打字机、换句、一言都照常跑）。
 # 若已有 QuoteWidget.exe 在运行则拒绝测量（单实例互斥会让新实例直接退出，也不去打扰正在运行的实例）。
 
 param(
     [string]$ExeDir = "",
     [switch]$Card,
+    [string]$ProfileFrom = "",
     [int]$IdleSeconds = 20,
     [int]$Runs = 1,
     [string]$Label = "",
@@ -26,11 +29,17 @@ $utf8 = New-Object System.Text.UTF8Encoding($false)
 $results = @()
 
 for ($run = 1; $run -le $Runs; $run++) {
-    # —— 独立临时配置：关闭自动换句与一言，保证"空闲"就是纯空闲 ——
+    # —— 独立临时配置：默认关闭自动换句与一言，保证"空闲"就是纯空闲 ——
     $profileDir = Join-Path $env:TEMP ("shiju-perf-" + [guid]::NewGuid().ToString("N"))
     New-Item -ItemType Directory -Force -Path $profileDir | Out-Null
-    $bg = if ($Card) { "Solid" } else { "Transparent" }
-    $settings = '{"BgMode":"' + $bg + '","OnboardingShown":true,"UseHitokoto":false,"AutoSwitch":false,"GitHubUpdateCheck":false}'
+    if ($ProfileFrom) {
+        # 按真实配置测：整份复制（原文件不动），只关掉更新检查，免得一次性的网络请求混进采样
+        $settings = [System.IO.File]::ReadAllText($ProfileFrom, [System.Text.Encoding]::UTF8)
+        $settings = $settings -replace '("GitHubUpdateCheck"\s*:\s*)true', '${1}false'
+    } else {
+        $bg = if ($Card) { "Solid" } else { "Transparent" }
+        $settings = '{"BgMode":"' + $bg + '","OnboardingShown":true,"UseHitokoto":false,"AutoSwitch":false,"GitHubUpdateCheck":false}'
+    }
     [System.IO.File]::WriteAllText((Join-Path $profileDir "settings.json"), $settings, $utf8)
 
     $psi = New-Object System.Diagnostics.ProcessStartInfo
@@ -101,7 +110,7 @@ for ($run = 1; $run -le $Runs; $run++) {
     }
 }
 
-$mode = if ($Card) { "卡片模式(流光渐变)" } else { "全透明模式" }
+$mode = if ($ProfileFrom) { "真实配置（复制自 $ProfileFrom）" } elseif ($Card) { "卡片模式(流光渐变)" } else { "全透明模式" }
 Write-Host "=== 拾句轻量化测量 [$Label] $mode · $Runs 次 · 空闲采样 ${IdleSeconds}s ==="
 foreach ($r in $results) {
     $stageText = ($r.Stages.GetEnumerator() | Sort-Object Value | ForEach-Object { "$($_.Key) $($_.Value)ms" }) -join " | "
