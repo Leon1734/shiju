@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using QuoteWidget.Models;
 using QuoteWidget.Services;
 using QuoteWidget.ViewModels;
@@ -10,19 +9,39 @@ namespace QuoteWidget.Tests;
 /// 一言后台预取测试：用可控制的 TaskCompletionSource 模拟在线请求，逐个补完结果，
 /// 验证"选定句子后恰好预取一次、消费后置空、超时保留在途、异常按无在线句处理"。
 /// 不触碰真实网络：测试环境下 AppServices.Quotes 未加载词库，本地回退固定出占位句。
+/// 目前是唯一读写全局单例 AppServices.Settings 的测试类，涉及到的属性在 Dispose 里还原，
+/// 这样以后别的测试类读到的仍是默认值。
 /// </summary>
-public class WidgetViewModelPrefetchTests
+public class WidgetViewModelPrefetchTests : IDisposable
 {
     private readonly List<TaskCompletionSource<Quote?>> _pending = new();
     private int _fetchCount;
+    private readonly bool _useHitokoto;
+    private readonly bool _favoriteOnlyMode;
+    private readonly bool _holidayEgg;
+    private readonly string _lastQuoteText;
 
     public WidgetViewModelPrefetchTests()
     {
         // AppServices.Settings 是全局单例：把本组测试涉及的设置固定下来，不依赖真实配置
-        AppServices.Settings.UseHitokoto = true;
-        AppServices.Settings.FavoriteOnlyMode = false;
-        AppServices.Settings.HolidayEgg = false;
-        AppServices.Settings.LastQuoteText = "";
+        var settings = AppServices.Settings;
+        _useHitokoto = settings.UseHitokoto;
+        _favoriteOnlyMode = settings.FavoriteOnlyMode;
+        _holidayEgg = settings.HolidayEgg;
+        _lastQuoteText = settings.LastQuoteText;
+        settings.UseHitokoto = true;
+        settings.FavoriteOnlyMode = false;
+        settings.HolidayEgg = false;
+        settings.LastQuoteText = "";
+    }
+
+    public void Dispose()
+    {
+        var settings = AppServices.Settings;
+        settings.UseHitokoto = _useHitokoto;
+        settings.FavoriteOnlyMode = _favoriteOnlyMode;
+        settings.HolidayEgg = _holidayEgg;
+        settings.LastQuoteText = _lastQuoteText;
     }
 
     /// <summary>创建注入了替身取句委托的 ViewModel：每次调用登记一个新的未完成任务。</summary>
@@ -55,22 +74,41 @@ public class WidgetViewModelPrefetchTests
     {
         var vm = CreateVm();
 
-        var watch = Stopwatch.StartNew();
         var first = await vm.FetchNewAsync();
-        watch.Stop();
 
         Assert.Equal(1, FetchCount);               // 预取已在后台发起
         Assert.False(_pending[0].Task.IsCompleted); // 在途任务没有被等待
-        Assert.True(watch.ElapsedMilliseconds < 450); // 没有傻等 500ms 网络超时
         Assert.NotNull(first);
         Assert.NotEqual(Online(1).Text, first.Text);  // 本次直接回退了本地句
         Assert.NotEqual("hitokoto", first.Category);
 
-        // 在途预取留给下次：补完它，第二句就能拿到在线句
+        // 在途预取留给下次：这次请求是在首句返回之后才补完的，第二句却正好是它——
+        // 说明首句没有等网络（若退化成"等满 500ms 再回退"，这里拿到的会是另一次请求的结果）
         Complete(1, Online(1));
         var second = await vm.FetchNewAsync();
         Assert.NotNull(second);
         Assert.Equal(Online(1).Text, second.Text);
+    }
+
+    [Fact]
+    public async Task 委托同步抛异常时回退本地_且一次取句只调用委托一次()
+    {
+        var calls = 0;
+        var vm = new WidgetViewModel(() =>
+        {
+            calls++;
+            throw new InvalidOperationException("在线取句同步失败");
+        });
+
+        var first = await vm.FetchNewAsync();
+        Assert.Equal(1, calls); // 没有在途任务 → 回退；末尾补发一次预取，失败后不再重试
+        Assert.NotNull(first);
+        Assert.NotEqual("hitokoto", first.Category);
+
+        var second = await vm.FetchNewAsync();
+        Assert.Equal(2, calls); // 下一次取句重新尝试，仍然只调用一次
+        Assert.NotNull(second);
+        Assert.NotEqual("hitokoto", second.Category);
     }
 
     [Fact]

@@ -179,7 +179,8 @@ public class WidgetViewModel : INotifyPropertyChanged
         _position = _history.Count - 1;
         RaiseNavigation();
 
-        // 本句已选定：立刻在后台预取下一句在线句（超时的在途任务不算已消费，不重复发起）
+        // 本句已选定：立刻在后台预取下一句在线句。这是全类唯一发起预取的地方
+        //（超时后仍在途的任务不算已消费，不重复发起；没有在途任务时在这里补上）
         if (AppServices.Settings.UseHitokoto && _prefetch == null)
             StartPrefetch();
 
@@ -203,17 +204,13 @@ public class WidgetViewModel : INotifyPropertyChanged
 
     /// <summary>
     /// 取用预取的在线句：有在途任务就最多等 500ms，超时不丢弃（留给下次接着等）；
-    /// 没有在途任务（启动首句）则只发起预取、本次不等网络，让握手在后台完成。
+    /// 没有在途任务（启动首句）则直接回退，由 FetchNewAsync 末尾发起预取，让握手在后台完成。
     /// 任务完成即视为已消费（成功 / 返回 null / 失败都置空，选定句子后会再预取下一次），
     /// 失败或取消按"没有在线句"处理，异常不外泄。
     /// </summary>
     private async Task<Quote?> TakePrefetchedAsync()
     {
-        if (_prefetch == null)
-        {
-            StartPrefetch();
-            return null;
-        }
+        if (_prefetch == null) return null;
 
         var pending = _prefetch;
         if (!pending.IsCompleted)
@@ -241,13 +238,8 @@ public class WidgetViewModel : INotifyPropertyChanged
         }
     }
 
-    /// <summary>丢弃在途预取（设置里关掉一言时），异常同样只观察不外泄。</summary>
-    private void DiscardPrefetch()
-    {
-        var task = _prefetch;
-        _prefetch = null;
-        if (task != null) ObserveErrors(task);
-    }
+    /// <summary>丢弃在途预取（设置里关掉一言时）。它的异常在发起时已经挂了观察，这里不用再管。</summary>
+    private void DiscardPrefetch() => _prefetch = null;
 
     /// <summary>只观察任务异常，避免后台预取的失败变成未观察异常。</summary>
     private static void ObserveErrors(Task task)
