@@ -3,9 +3,6 @@ using System.Runtime.CompilerServices;
 using QuoteWidget.Models;
 using QuoteWidget.Services;
 
-// 测试程序集需要注入在线取句替身（internal 构造函数）
-[assembly: InternalsVisibleTo("QuoteWidget.Tests")]
-
 namespace QuoteWidget.ViewModels;
 
 /// <summary>
@@ -229,12 +226,19 @@ public class WidgetViewModel : INotifyPropertyChanged
         return pending.Status == TaskStatus.RanToCompletion ? pending.Result : null;
     }
 
-    /// <summary>在后台发起下一次在线请求，存进 _prefetch。</summary>
+    /// <summary>在后台发起下一次在线请求，存进 _prefetch；委托同步抛异常时按"没有在途任务"处理。</summary>
     private void StartPrefetch()
     {
-        var task = _fetchOnline();
-        ObserveErrors(task);
-        _prefetch = task;
+        try
+        {
+            var task = _fetchOnline();
+            ObserveErrors(task);
+            _prefetch = task;
+        }
+        catch
+        {
+            _prefetch = null;
+        }
     }
 
     /// <summary>丢弃在途预取（设置里关掉一言时），异常同样只观察不外泄。</summary>

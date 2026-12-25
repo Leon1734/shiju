@@ -33,4 +33,9 @@
     <Using Remove="System.Drawing" />
   </ItemGroup>
 
+  <!-- 测试工程需要注入在线取句的替身（WidgetViewModel 的 internal 构造函数） -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="QuoteWidget.Tests" />
+  </ItemGroup>
+
 </Project>
