@@ -109,8 +109,12 @@ public static class SelfTest
                 speech.Stop();
                 speech.StateChanged -= OnStateChanged;
             }
+            // 朗读必须"自然读完"才算通过。设备不可用(SAPI RunningState=3)说明当前没有可用的音频输出
+            // (如默认输出是已断开的蓝牙耳机/虚拟声卡)：这是环境问题，不是程序缺陷，但在结果里如实记为失败并注明原因。
+            bool noAudioDevice = speech.LastRunningState == 3;
             Report(available && started && done && outcome == SpeechService.Outcome.Completed, "speech",
-                $"available={available} started={started} finished={done} outcome={outcome} lastState={speech.LastRunningState} voices={voices}");
+                $"available={available} started={started} finished={done} outcome={outcome} lastState={speech.LastRunningState} voices={voices}"
+                + (noAudioDevice ? "（音频设备不可用：请接上/启用一个输出设备后重试；属环境问题，不是程序缺陷）" : ""));
         }
         catch (Exception ex)
         {
